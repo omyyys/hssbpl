@@ -46,6 +46,7 @@ data TokenType
     | TokVar
     | TokIf
     | TokThen
+    | TokElif
     | TokElse
     | TokWhile
     | TokDo
@@ -328,6 +329,7 @@ classifyWordAt startPos word = makeTokenAt startPos tokType word
         "var"     -> TokVar
         "if"      -> TokIf
         "then"    -> TokThen
+        "elif"    -> TokElif
         "else"    -> TokElse
         "while"   -> TokWhile
         "do"      -> TokDo

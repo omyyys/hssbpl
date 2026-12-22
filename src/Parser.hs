@@ -221,6 +221,7 @@ parseStatements = do
     tok <- peek
     case tokenType tok of
         TokEnd  -> return []
+        TokElif -> return []
         TokElse -> return []
         _ -> do
             stmt <- parseStatement
@@ -251,8 +252,15 @@ parseReturnStatement = do
 
 parseIfStatement :: Parser Statement
 parseIfStatement = do
+    stmt <- parseIfBranch TokIf
+    consume TokEnd
+    consumeEOL
+    return stmt
+
+parseIfBranch :: TokenType -> Parser Statement
+parseIfBranch keyword = do
     pos <- tokenPos <$> peek
-    consume TokIf
+    consume keyword
     condition <- parseUntilThen
     consume TokThen
     consumeEOL
@@ -260,14 +268,12 @@ parseIfStatement = do
     skipEOLs
     tok <- peek
     elseStmts <- case tokenType tok of
+        TokElif -> (:[]) <$> parseIfBranch TokElif
         TokElse -> do
             advance
             consumeEOL
             parseStatements
         _ -> return []
-
-    consume TokEnd
-    consumeEOL
 
     let thenBlock = Block thenStmts pos
     let elseBlock = if null elseStmts then Nothing else Just (Block elseStmts pos)

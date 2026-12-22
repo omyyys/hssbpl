@@ -24,25 +24,25 @@ func execute_line string : in
                 data_i 1 + let data_i
             end
 
-        else if ins '<' = then 
+        elif ins '<' = then
             if data_i 0 > then
                 data_i 1 - let data_i
             end
 
-        else if ins '+' = then
+        elif ins '+' = then
             tape data_i tape data_i char?? 1 + char$$
 
-        else if ins '-' = then 
+        elif ins '-' = then
             tape data_i tape data_i char?? 1 - char$$
         
-        else if ins '.' = then
+        elif ins '.' = then
             tape data_i char?? putchar
 
-        else if ins ',' = then
+        elif ins ',' = then
             getchar dup
             if '\n' = then drop tape data_i 0 char char$$ else tape data_i reach char$$ end
 
-        else if ins '[' = then
+        elif ins '[' = then
             if tape data_i char?? 0 = then
                 1 let bracket_depth
 
@@ -52,13 +52,13 @@ func execute_line string : in
                         3 print
                         bracket_depth 1 + let bracket_depth
 
-                    else if source ins_i char?? ']' = then
+                    elif source ins_i char?? ']' = then
                         bracket_depth 1 - let bracket_depth
-                    end end
+                    end
                 end
             end
 
-        else if ins ']' = then
+        elif ins ']' = then
             if tape data_i char?? 0 != then
                 1 let bracket_depth
 
@@ -67,13 +67,13 @@ func execute_line string : in
                     if source ins_i char?? ']' = then
                         bracket_depth 1 + let bracket_depth
 
-                    else if source ins_i char?? '[' = then
+                    elif source ins_i char?? '[' = then
                         bracket_depth 1 - let bracket_depth
-                    end end
+                    end
                 end
             end
 
-        end end end end end end end end
+        end
 
         ins_i 1 + let ins_i
     end
