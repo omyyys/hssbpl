@@ -2,8 +2,8 @@
 !/**/
 !*.*
 !/Makefile
-*K.md
-*S.md
+*.md
+!README.md
 
 sbpl_cloc.txt
 *main.sbpl

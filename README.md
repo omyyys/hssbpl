@@ -1,6 +1,6 @@
 # hssbpl
 
-hssbpl is a compiler for SBPL, a small, statically typed, stack-based programming language. The compiler is written in Haskell and compiles `.sbpl` source files into NASM assembly for Linux x86-64. NASM and `ld` then produce a native executable without a C runtime.
+hssbpl is a compiler and interpreter for SBPL, a small, statically typed, stack-based programming language. The compiler is written in Haskell and compiles `.sbpl` source files into NASM assembly for Linux x86-64. NASM and `ld` then produce a native executable without a C runtime.
 
 SBPL uses postfix notation: values are pushed onto a data stack, and operators and function calls consume their arguments from that stack. The language supports functions with declared stack effects, local and global bindings, typed pointers, arrays, conditionals, loops, and a simple source preprocessor. Its standard library is itself written in SBPL.
 
@@ -22,17 +22,25 @@ make
 This invokes GHC on `src/Main.hs` and produces `./hssbpl`.
 
 ```sh
-./hssbpl tests/hello_world.sbpl
-./tests/hello_world
+./hssbpl tests/native/hello_world.sbpl
+./tests/native/hello_world
 ```
 
-By default the compiler writes an assembly file (`tests/hello_world.asm` in this example), assembles it to an object file, links an executable next to the input, and removes the object file.
+By default the compiler writes an assembly file (`tests/native/hello_world.asm` in this example), assembles it to an object file, links an executable next to the input, and removes the object file.
 
 To compile and immediately execute a program:
 
 ```sh
-./hssbpl --run tests/hello_world.sbpl
+./hssbpl --run tests/native/hello_world.sbpl
 ```
+
+The built-in interpreter uses the same parser and type checker as the compiler, then runs the program directly without generating assembly or an executable. It reports runtime errors such as division by zero with their source locations.
+
+```sh
+./hssbpl --interpret tests/native/hello_world.sbpl
+```
+
+Use `--` after the filename to pass arguments to the interpreted program. `--interpret` cannot be combined with `--run` or `--unsafe`.
 
 The command-line options are:
 
