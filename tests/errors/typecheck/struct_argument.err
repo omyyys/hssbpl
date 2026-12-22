@@ -1,0 +1,1 @@
+5:3: type error: function get expects arguments [ptr@A] but got [ptr@B]

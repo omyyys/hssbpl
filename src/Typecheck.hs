@@ -1,5 +1,6 @@
 module Typecheck
     ( typecheckProgram
+    , lowerUnsafe
     , TypeError(..)
     , parsePtrCast
     , syscallArity
@@ -11,7 +12,10 @@ import qualified Eval
 import Parser
 import Lexer (Token(..), TokenType(..), Position(..))
 import qualified Data.Map as Map
-import Data.List (intercalate)
+import Data.List (intercalate, stripPrefix)
+import Data.Bifunctor (first)
+import Control.Monad (when)
+import Control.Applicative ((<|>))
 
 data TypeError = TypeError Position String deriving (Eq)
 
@@ -24,6 +28,8 @@ type FunctionTable = Map.Map String TypeSig
 
 data TypecheckState = TypecheckState
     { tcStack :: TypeStack
+    , tcLayouts :: Layouts
+    , tcUnsafe :: Bool
     , tcSymbols :: SymbolTable
     , tcFunctions :: FunctionTable
     , tcGlobalSymbols :: SymbolTable
@@ -35,6 +41,8 @@ data TypecheckState = TypecheckState
 initialState :: TypecheckState
 initialState = TypecheckState
     { tcStack = []
+    , tcLayouts = Map.empty
+    , tcUnsafe = False
     , tcSymbols = Map.empty
     , tcFunctions = Map.empty
     , tcGlobalSymbols = Map.empty
@@ -43,9 +51,19 @@ initialState = TypecheckState
     , tcTerminated = False
     }
 
-typecheckProgram :: Program -> Either TypeError Program
-typecheckProgram prog =
-    let state0 = initialState
+typecheckProgram :: ParsedProgram -> Either TypeError Program
+typecheckProgram = lowerProgram False
+
+-- Keep the raw codegen path for existing unsafe programs. Structs still
+-- need stack information to select memory widths and pointer strides.
+lowerUnsafe :: ParsedProgram -> Either TypeError Program
+lowerUnsafe parsed@(ParsedProgram layouts prog)
+    | Map.null layouts = Right prog
+    | otherwise = lowerProgram True parsed
+
+lowerProgram :: Bool -> ParsedProgram -> Either TypeError Program
+lowerProgram unsafe (ParsedProgram layouts prog) =
+    let state0 = initialState { tcLayouts = layouts, tcUnsafe = unsafe }
         state1 = foldl collectFunctionSig state0 (progFuncs prog)
     in do
         (checkedMain, stateAfterMain) <- typecheckStatements (progMain prog) state1
@@ -71,15 +89,13 @@ typecheckFunction state func = do
 
     (checkedBody, finalState) <- typecheckBlock (funcBody func) state1
 
-    if tcTerminated finalState
-        then return func { funcBody = checkedBody }
-        else
-            if tcStack finalState /= expectedOutputs
-                then Left $ TypeError (funcPos func) $
-                    "function " ++ funcName func ++ " has incorrect output types\n" ++
-                    "  expected: " ++ showTypeStack expectedOutputs ++ "\n" ++
-                    "  actual:   " ++ showTypeStack (tcStack finalState)
-                else return func { funcBody = checkedBody }
+    when (not (tcUnsafe state || tcTerminated finalState) && tcStack finalState /= expectedOutputs) $
+        Left $ TypeError (funcPos func) $
+            "function " ++ funcName func ++ " has incorrect output types\n" ++
+            "  expected: " ++ showTypeStack expectedOutputs ++ "\n" ++
+            "  actual:   " ++ showTypeStack (tcStack finalState)
+    let loweredSig = TypeSig (map storageType inputTypes) (map storageType expectedOutputs)
+    return func { funcSig = loweredSig, funcBody = checkedBody }
 
 typecheckBlock :: Block -> TypecheckState -> Either TypeError (Block, TypecheckState)
 typecheckBlock (Block stmts pos) state = do
@@ -92,9 +108,13 @@ typecheckStatements _  state | tcTerminated state = return ([], state)
 typecheckStatements (stmt:stmts) state = do
     (checkedStmt, state1) <- typecheckStatement stmt state
     (checkedRest, state2) <- typecheckStatements stmts state1
-    return (checkedStmt : checkedRest, state2)
+    return (checkedStmt ++ checkedRest, state2)
 
-typecheckStatement :: Statement -> TypecheckState -> Either TypeError (Statement, TypecheckState)
+typecheckStatement :: Statement -> TypecheckState -> Either TypeError ([Statement], TypecheckState)
+
+typecheckStatement (SExpr expr) state = do
+    (checked, next) <- typecheckExpr expr state
+    return (map SExpr checked, next)
 
 typecheckStatement (SReturn pos) state =
     if not (tcInFunction state)
@@ -103,13 +123,13 @@ typecheckStatement (SReturn pos) state =
             let expected = tcExpectedOutputs state
                 actual   = tcStack state
             in
-            if actual /= expected
+            if not (tcUnsafe state) && actual /= expected
                 then Left $ TypeError pos $
                     "return has incorrect stack types\n" ++
                     "  expected: " ++ showTypeStack expected ++ "\n" ++
                     "  actual:   " ++ showTypeStack actual
                 else
-                    return (SReturn pos, state { tcTerminated = True })
+                    return ([SReturn pos], state { tcTerminated = True })
 
 typecheckStatement (SLet vars pos) state = do
     let stack = tcStack state
@@ -125,51 +145,17 @@ typecheckStatement (SLet vars pos) state = do
                     then tcGlobalSymbols state
                     else foldl (\m (v, t) -> Map.insert v t m) (tcGlobalSymbols state) bindings
 
-            return (SLet vars pos, state
+            return ([SLet vars pos], state
                 { tcStack = restStack
                 , tcSymbols = newSymbols
                 , tcGlobalSymbols = globalSyms
                 })
 
--- Same as declare name varType 1
-typecheckStatement (SVar name varType pos) state = do
-    -- reject duplicates in the same scope
-    if Map.member name (tcSymbols state) || (not (tcInFunction state) && Map.member name (tcGlobalSymbols state))
-        then Left $ TypeError pos ("redeclaration of " ++ name)
-        else do
-            let ptrType = TPtr varType
-                newLocal = Map.insert name ptrType (tcSymbols state)
-                newGlobal =
-                    if tcInFunction state
-                        then tcGlobalSymbols state
-                        else Map.insert name ptrType (tcGlobalSymbols state)
+typecheckStatement (SVar name t pos) state =
+    checkStorage name t Nothing pos state
 
-            pure (SVar name varType pos, state
-                { tcSymbols = newLocal
-                , tcGlobalSymbols = newGlobal
-                })
-
-typecheckStatement (SDeclare name elemType countExprs pos) state = do
-    if Map.member name (tcSymbols state) || (not (tcInFunction state) && Map.member name (tcGlobalSymbols state))
-        then Left $ TypeError pos ("redeclaration of " ++ name)
-        else do
-            n <- evalDeclareCount pos countExprs
-
-            if n <= 0
-                then Left $ TypeError pos ("declare object_count must be positive, got " ++ show n)
-                else do
-                    let ptrType = TPtr elemType
-                        newLocal = Map.insert name ptrType (tcSymbols state)
-                        newGlobal =
-                            if tcInFunction state
-                                then tcGlobalSymbols state
-                                else Map.insert name ptrType (tcGlobalSymbols state)
-
-                    -- no stack effect
-                    pure (SDeclare name elemType countExprs pos, state
-                        { tcSymbols = newLocal
-                        , tcGlobalSymbols = newGlobal
-                        })
+typecheckStatement (SDeclare name t count pos) state =
+    checkStorage name t (Just count) pos state
 
 typecheckStatement (SIf thenBlock elseBlock cond pos) state = do
     (checkedCond, state1) <- typecheckExprs cond state
@@ -182,35 +168,35 @@ typecheckStatement (SIf thenBlock elseBlock cond pos) state = do
             case elseBlock of
                 Nothing ->
                     if tcTerminated thenState
-                        then return (SIf checkedThen Nothing checkedCond pos, state2)
+                        then return ([SIf checkedThen Nothing checkedCond pos], state2)
                         else
-                            if tcStack thenState /= tcStack state2
+                            if not (tcUnsafe state) && tcStack thenState /= tcStack state2
                                 then Left $ TypeError pos $
                                     "if without else must not change stack\n" ++
                                     "  before: " ++ showTypeStack (tcStack state2) ++ "\n" ++
                                     "  after:  " ++ showTypeStack (tcStack thenState)
-                                else return (SIf checkedThen Nothing checkedCond pos, state2)
+                                else return ([SIf checkedThen Nothing checkedCond pos], state2)
 
                 Just elseBlk -> do
                     (checkedElse, elseState) <- typecheckBlock elseBlk state2
 
                     case (tcTerminated thenState, tcTerminated elseState) of
                         (False, False) ->
-                            if tcStack thenState /= tcStack elseState
+                            if not (tcUnsafe state) && tcStack thenState /= tcStack elseState
                                 then Left $ TypeError pos $
                                     "if/else branches have different stack effects\n" ++
                                     "  then: " ++ showTypeStack (tcStack thenState) ++ "\n" ++
                                     "  else: " ++ showTypeStack (tcStack elseState)
-                                else return (SIf checkedThen (Just checkedElse) checkedCond pos, thenState)
+                                else return ([SIf checkedThen (Just checkedElse) checkedCond pos], thenState)
 
                         (True, False) ->
-                            return (SIf checkedThen (Just checkedElse) checkedCond pos, elseState)
+                            return ([SIf checkedThen (Just checkedElse) checkedCond pos], elseState)
 
                         (False, True) ->
-                            return (SIf checkedThen (Just checkedElse) checkedCond pos, thenState)
+                            return ([SIf checkedThen (Just checkedElse) checkedCond pos], thenState)
 
                         (True, True) ->
-                            return (SIf checkedThen (Just checkedElse) checkedCond pos, state2 { tcTerminated = True })
+                            return ([SIf checkedThen (Just checkedElse) checkedCond pos], state2 { tcTerminated = True })
 
 typecheckStatement (SWhile body cond pos) state = do
     (checkedCond, state1) <- typecheckExprs cond state
@@ -220,76 +206,113 @@ typecheckStatement (SWhile body cond pos) state = do
             let state2 = state1 { tcStack = restStack }
             (checkedBody, bodyState) <- typecheckBlock body state2
 
-            if (not (tcTerminated bodyState)) && tcStack bodyState /= tcStack state2
+            if not (tcUnsafe state || tcTerminated bodyState) && tcStack bodyState /= tcStack state2
                 then Left $ TypeError pos $
                     "while loop body changes stack\n" ++
                     "  before: " ++ showTypeStack (tcStack state2) ++ "\n" ++
                     "  after:  " ++ showTypeStack (tcStack bodyState)
                 else
-                    return (SWhile checkedBody checkedCond pos, state)
+                    return ([SWhile checkedBody checkedCond pos], state)
 
-typecheckStatement (SExpr expr) state = do
-    (checkedExpr, state1) <- typecheckExpr expr state
-    return (SExpr checkedExpr, state1)
+checkStorage :: String -> Type -> Maybe [Expr] -> Position -> TypecheckState
+             -> Either TypeError ([Statement], TypecheckState)
+checkStorage name t count pos state = do
+    when (not (tcUnsafe state) && Map.member name (tcSymbols state)) $
+        Left $ TypeError pos ("redeclaration of " ++ name)
+    let counts = fmap (map (resolveSize (tcLayouts state))) count
+    n <- maybe (Right 1) (evalDeclareCount pos) counts
+    when (n <= 0) $
+        Left $ TypeError pos ("declare object_count must be positive, got " ++ show n)
+
+    storage <- case t of
+        TStruct struct -> do
+            let bytes = n * structSize (tcLayouts state) struct
+            when (bytes > toInteger (maxBound :: Int) - 7) $
+                Left $ TypeError pos "invalid allocation size"
+            return (SDeclare name TChar [EIntLit bytes pos] pos)
+        _ -> return $ case counts of
+            Nothing -> SVar name (storageType t) pos
+            Just exprs -> SDeclare name (storageType t) exprs pos
+
+    let bind = Map.insert name (TPtr t)
+    return ([storage], state
+        { tcSymbols = bind (tcSymbols state)
+        , tcGlobalSymbols = if tcInFunction state then tcGlobalSymbols state
+                            else bind (tcGlobalSymbols state)
+        })
 
 typecheckExprs :: [Expr] -> TypecheckState -> Either TypeError ([Expr], TypecheckState)
 typecheckExprs [] state = return ([], state)
 typecheckExprs (expr:exprs) state = do
     (checkedExpr, state1) <- typecheckExpr expr state
     (checkedRest, state2) <- typecheckExprs exprs state1
-    return (checkedExpr : checkedRest, state2)
+    return (checkedExpr ++ checkedRest, state2)
 
-typecheckExpr :: Expr -> TypecheckState -> Either TypeError (Expr, TypecheckState)
-typecheckExpr (EIntLit n pos) state =
-    return (EIntLit n pos, state { tcStack = TInt64 : tcStack state })
+typecheckExpr :: Expr -> TypecheckState -> Either TypeError ([Expr], TypecheckState)
+typecheckExpr expr state = do
+    let resolved = resolveSize layouts expr
+    case resolved of
+        EIdent word pos | Just access <- fieldAccess layouts word pos -> do
+            (owner, result, ops) <- first (TypeError pos) access
+            case stack of
+                t:rest | t == owner || tcUnsafe state -> emit ops (result:rest)
+                _ -> Left $ TypeError pos (word ++ " requires " ++ showType owner)
+        EStdop op pos | Just target <- stripPrefix "ptr@" op ->
+            case parseTypeString (`Map.member` layouts) target of
+                Nothing -> Left $ TypeError pos ("unknown type: " ++ target)
+                Just t -> case stack of
+                    _:rest -> emit [EStdop (showType (storageType (TPtr t))) pos] (TPtr t:rest)
+                    [] -> Left $ TypeError pos (op ++ " pointer cast requires value on stack")
+        EStdop "!!" pos | tcUnsafe state, _:TPtr t:rest <- stack -> do
+            (store, types) <- typecheckStore pos (t:TPtr t:rest)
+            emit [EStdop store pos] types
+        EStdop op pos
+            | op == "+" || op == "-" -> case stack of
+                TInt64 : ptr@(TPtr (TStruct name)) : rest ->
+                    scaled pos op name [] ptr rest
+                ptr@(TPtr (TStruct name)) : TInt64 : rest ->
+                    scaled pos op name [EStdop "swap" pos] ptr rest
+                _ -> standard op pos
+            | otherwise -> standard op pos
+        EIdent name pos -> do
+            types <- checkIdentifier state name pos
+            emit [resolved] types
+        EIntLit _ _ -> emit [resolved] (TInt64:stack)
+        EFloatLit _ _ -> emit [resolved] (TFloat64:stack)
+        ECharLit _ _ -> emit [resolved] (TChar:stack)
+        EStringLit _ _ -> emit [resolved] (TPtr TChar:stack)
+  where
+    layouts = tcLayouts state
+    stack = tcStack state
+    emit ops types = Right (ops, state { tcStack = types })
+    scaled pos op name prefix ptr rest =
+        emit (prefix ++ [EIntLit (structSize layouts name) pos, EStdop "*" pos, EStdop op pos]) (ptr:rest)
+    standard op pos = case typecheckStdop op pos stack of
+        Right (checked, types) -> emit [EStdop checked pos] types
+        Left _ | tcUnsafe state && op `notElem` ["??", "!!"] -> emit [expr] stack
+        Left err -> Left err
 
-typecheckExpr (EFloatLit f pos) state =
-    return (EFloatLit f pos, state { tcStack = TFloat64 : tcStack state })
-
-typecheckExpr (ECharLit c pos) state =
-    return (ECharLit c pos, state { tcStack = TChar : tcStack state })
-
-typecheckExpr (EStringLit s pos) state =
-    return (EStringLit s pos, state { tcStack = TPtr TChar : tcStack state })
-
-typecheckExpr (EStdop op pos) state = do
-    (transformedOp, newStack) <- typecheckStdop op pos (tcStack state)
-    return (EStdop transformedOp pos, state { tcStack = newStack })
-
-typecheckExpr (EIdent name pos) state =
-    case Map.lookup name (tcSymbols state) of
-        Just varType ->
-            return (EIdent name pos, state { tcStack = varType : tcStack state })
-        Nothing ->
-            case Map.lookup name (tcGlobalSymbols state) of
-                Just varType ->
-                    return (EIdent name pos, state { tcStack = varType : tcStack state })
-                Nothing ->
-                    case Map.lookup name (tcFunctions state) of
-                        Just sig -> do
-                            let inputs = sigInputs sig
-                                outputs = sigOutputs sig
-                                stack = tcStack state
-                                n = length inputs
-
-                            if length stack < n
-                                then Left $ TypeError pos $
-                                    "function " ++ name ++ " requires " ++ show n ++
-                                    " arguments but stack only has " ++ show (length stack)
-                                else do
-                                    let (topTypes, restStack) = splitAt n stack
-                                        arg_types = reverse topTypes
-
-                                    if not (and (zipWith typeCompatible inputs arg_types))
-                                        then Left $ TypeError pos $ 
-                                            "function " ++ name ++ " expects arguments " ++ 
-                                            showTypeStack inputs ++ " but got " ++ 
-                                            showTypeStack arg_types
-
-                                        else return (EIdent name pos, state { tcStack = outputs ++ restStack })
-                                    
-                        Nothing -> Left $ TypeError pos $
-                            "undefined symbol or function: " ++ name
+checkIdentifier :: TypecheckState -> String -> Position -> Either TypeError TypeStack
+checkIdentifier state name pos =
+    case Map.lookup name (tcSymbols state) <|> Map.lookup name (tcGlobalSymbols state) of
+        Just t -> Right (t:stack)
+        Nothing -> case Map.lookup name (tcFunctions state) of
+            Just (TypeSig inputs outputs) -> do
+                let n = length inputs
+                    (top, rest) = splitAt n stack
+                    args = reverse top
+                when (not (tcUnsafe state) && length top < n) $
+                    Left $ TypeError pos $
+                        "function " ++ name ++ " requires " ++ show n ++
+                        " arguments but stack only has " ++ show (length stack)
+                when (not (tcUnsafe state) && not (and (zipWith typeCompatible inputs args))) $
+                    Left $ TypeError pos $
+                        "function " ++ name ++ " expects arguments " ++
+                        showTypeStack inputs ++ " but got " ++ showTypeStack args
+                return (outputs ++ rest)
+            Nothing -> Left $ TypeError pos ("undefined symbol or function: " ++ name)
+  where
+    stack = tcStack state
 
 apply_stack_effect :: Int -> [Type] -> TypeStack -> TypeStack
 apply_stack_effect n outs stack = outs ++ drop n stack
@@ -368,11 +391,6 @@ typecheckStdop op pos stack = case op of
     "argv" -> requireTypes pos [] stack >> return ("argv", apply_stack_effect 0 [TPtr (TPtr TChar)] stack)
     "envp" -> requireTypes pos [] stack >> return ("envp", apply_stack_effect 0 [TPtr (TPtr TChar)] stack)
 
-    _ | Just target <- parsePtrCast op ->
-            case stack of
-                (_:rest) -> return (op, TPtr target : rest)
-                []       -> Left $ TypeError pos (op ++ "pointer cast requires value on stack")
-
     _ -> Left $ TypeError pos $ "unknown stdop: " ++ op
 
 syscallArity :: String -> Maybe Int
@@ -383,6 +401,7 @@ typecheckDeref pos stack = case stack of
     (TPtr TAny  : _) -> Left $ TypeError pos "cannot dereference ptr@any (cast to a concrete ptr@T first)"
     (TPtr t : rest) ->
         case t of
+            TStruct name -> Left $ TypeError pos ("cannot load whole struct " ++ name)
             TInt64       -> return ("int64*",   TInt64   : rest)
             TFloat64     -> return ("float64*", TFloat64 : rest)
             TChar        -> return ("char*",    TChar    : rest)
@@ -393,57 +412,20 @@ typecheckDeref pos stack = case stack of
 
 typecheckStore :: Position -> TypeStack -> Either TypeError (String, TypeStack)
 typecheckStore pos stack = case stack of
-    (_val : TPtr TAny  : _) -> Left $ TypeError pos "cannot store through ptr@any (cast ptr to ptr@T first)"
-    (val : TPtr t : rest) ->
-        if types_match t val
-            then case t of
-                TInt64     -> return ("int64&",   rest)
-                TFloat64   -> return ("float64&", rest)
-                TChar      -> return ("char&",    rest)
-                TPtr inner -> return ("ptr&",     rest)
-                TAny       -> Left $ TypeError pos "cannot store in ptr@any"
-
-            else Left $ TypeError pos $
-                "store type mismatch: expected " ++ showType (TPtr t) ++
-                " but value is " ++ showType val
-
+    (val : TPtr t : rest) -> case t of
+        TStruct name -> Left $ TypeError pos ("cannot store whole struct " ++ name)
+        TAny -> Left $ TypeError pos "cannot store through ptr@any (cast ptr to ptr@T first)"
+        _ | t /= val && val /= TAny -> Left $ TypeError pos $
+            "store type mismatch: expected " ++ showType (TPtr t) ++
+            " but value is " ++ showType val
+        TInt64   -> return ("int64&", rest)
+        TFloat64 -> return ("float64&", rest)
+        TChar    -> return ("char&", rest)
+        TPtr _   -> return ("ptr&", rest)
     _ -> Left $ TypeError pos "!! requires (value, ptr@value_type) on stack"
-  where
-    types_match expected actual =
-        case (expected, actual) of
-            (TAny, _) -> True
-            (_, TAny) -> True
-            _         -> expected == actual
 
 parsePtrCast :: String -> Maybe Type
-parsePtrCast op =
-    case stripPrefix "ptr@" op of
-        Just rest -> parseTypeString rest
-        Nothing   -> Nothing
-
-parseTypeString :: String -> Maybe Type
-parseTypeString s = case s of
-    "int64"   -> Just TInt64
-    "float64" -> Just TFloat64
-    "char"    -> Just TChar
-    "any"     -> Just TAny
-    _ ->
-        case stripPrefix "ptr@" s of
-            Just rest -> TPtr <$> parseTypeString rest
-            Nothing   -> Nothing
-
-stripPrefix :: String -> String -> Maybe String
-stripPrefix pref str =
-    if take (length pref) str == pref
-        then Just (drop (length pref) str)
-        else Nothing
-
-same_type :: Type -> Type -> Bool
-same_type a b =
-    case (a, b) of
-        (TAny, _) -> True
-        (_, TAny) -> True
-        _         -> a == b
+parsePtrCast op = stripPrefix "ptr@" op >>= parseTypeString (const False)
 
 binaryArithmetic :: String -> Position -> TypeStack -> Either TypeError (String, TypeStack)
 binaryArithmetic op pos stack = case stack of
@@ -476,16 +458,7 @@ binaryArithmetic op pos stack = case stack of
 
         return ("rp-" ++ show n, TPtr t : rest)
 
-    (TPtr t1 : TPtr t2 : rest) | op == "-" -> do
-        n1 <- case sizeofType t1 of
-            Just n1  -> Right n1
-            Nothing -> Left $ TypeError pos ("cannot do pointer arithmetic on ptr@" ++ showType t1)
-
-        n2 <- case sizeofType t2 of
-            Just n2  -> Right n2
-            Nothing -> Left $ TypeError pos ("cannot do pointer arithmetic on ptr@" ++ showType t2)
-
-        return (op, TInt64 : rest)
+    (TPtr _ : TPtr _ : rest) | op == "-" -> return (op, TInt64 : rest)
 
     (t1:t2:_) -> Left $ TypeError pos $
         "arithmetic operator " ++ op ++ " type mismatch, got " ++ show t2 ++ " and " ++ show t1
@@ -542,14 +515,6 @@ typeCompatible expected actual =
         (TPtr a, TPtr b) -> typeCompatible a b
 
         _ -> expected == actual
-
-sizeofType :: Type -> Maybe Int
-sizeofType t = case t of
-    TInt64   -> Just 8
-    TFloat64 -> Just 8
-    TPtr _   -> Just 8
-    TChar    -> Just 1
-    TAny     -> Just 1 
 
 evalDeclareCount :: Position -> [Expr] -> Either TypeError Integer
 evalDeclareCount stmtPos exprs = do

@@ -78,7 +78,7 @@ main = do
 
     checked_prog <-
         if opt_unsafe opts
-        then pure parsed_prog
+        then either (error . show) pure (lowerUnsafe parsed_prog)
         else do
             log_msg opts $ "hssbpl: " ++ filename ++ ": checking types"
             case typecheckProgram parsed_prog of

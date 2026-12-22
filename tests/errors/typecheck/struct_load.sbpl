@@ -1,0 +1,3 @@
+struct A in x int64 end
+var a A
+a ??

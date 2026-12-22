@@ -1,11 +1,11 @@
 include "complex.sbpl"
 include "random.sbpl"
 
-func dft ptr@ptr@any ptr@ptr@any int64 : in
+func dft ptr@Complex ptr@Complex int64 : in
     let inp out size
 
-    0.0 0.0 complex let sum
-    0.0 0.0 complex let w
+    var sum Complex
+    var w Complex
 
     0 let i
     while i size < do
@@ -17,27 +17,25 @@ func dft ptr@ptr@any ptr@ptr@any int64 : in
             0.0 angle w complex_into
             w w cexp
 
-            inp j complex?? let inp_j 
+            inp j complex?? let inp_j
             inp_j w w c*
 
-            sum w sum c+ 
+            sum w sum c+
 
             j 1 + let j
         end
 
         out i sum complex$$
- 
+
         i 1 + let i
     end
-
-    sum free w free
 end
 
-func inverse_dft ptr@ptr@any ptr@ptr@any int64 : in
+func inverse_dft ptr@Complex ptr@Complex int64 : in
     let out inp size
-     
-    0.0 0.0 complex let sum
-    0.0 0.0 complex let w
+
+    var sum Complex
+    var w Complex
 
     0 let j
     while j size < do
@@ -50,29 +48,27 @@ func inverse_dft ptr@ptr@any ptr@ptr@any int64 : in
             w w cexp
 
             out i complex?? let out_i
-            out_i w w c* 
-   
+            out_i w w c*
+
             sum w sum c+
 
             i 1 + let i
         end
- 
+
         sum 1.0 size float64 / sum c*s
         inp j sum complex$$
- 
+
         j 1 + let j
     end
-
-    sum free w free
 end
 
-func print_complex_list ptr@ptr@any int64 : in
-    let x size 
+func print_complex_list ptr@Complex int64 : in
+    let x size
 
     0 let i
     while i size < do
         i printi64 ": " prints
-        x i complex?? putcomplex 
+        x i complex?? putcomplex
 
         i 1 + let i
     end
@@ -80,23 +76,18 @@ end
 
 define N 16
 
-N sizeof(Complex) calloc ptr@ptr@any let x
-N sizeof(Complex) calloc ptr@ptr@any let X
-N sizeof(Complex) calloc ptr@ptr@any let xr
+declare x Complex N
+declare X Complex N
+declare xr Complex N
 
 10 srand ; deterministic but still random input
-
-0.0 0.0 complex let c
 
 ; populate with random entries [0, 1]
 0 let i
 while i N < do
-    random random c complex_into
-    x i c complex$$
+    random random x i + complex_into
     i 1 + let i
 end
-
-c free
 
 "x : " puts
 x N print_complex_list

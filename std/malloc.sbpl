@@ -1,17 +1,18 @@
-include "linux.sbpl"
+include "stdio.sbpl"
 
-define Malloc_Block.size 0 + ptr@int64
-define Malloc_Block.next sizeof(int64) + ptr@ptr@any
-define sizeof(Malloc_Block) sizeof(int64) sizeof(ptr) +
+struct Malloc_Block in
+    size int64
+    next ptr@Malloc_Block
+end
 
-var __malloc_free_list__ ptr@any
-__malloc_free_list__ NULL !!
+var __malloc_free_list__ ptr@Malloc_Block
+__malloc_free_list__ NULL ptr@Malloc_Block !!
 
 func align_up int64 : int64 in
     let n
-    sizeof(ptr) let a 
+    sizeof(ptr) let a
 
-    n a 1 - + 
+    n a 1 - +
     a 1 - ~
     &
 end
@@ -30,30 +31,30 @@ func malloc int64 : ptr@any in
 
     size align_up let size
 
-    NULL let prev ; ptr@any
-    __malloc_free_list__ ?? let cur ; ptr@any
+    NULL ptr@Malloc_Block let prev
+    __malloc_free_list__ ?? let cur
 
     while cur NULL != do
         if cur Malloc_Block.size ?? size >= then
             if prev NULL != then
                 prev Malloc_Block.next cur Malloc_Block.next ?? !!
             else
-                __malloc_free_list__ cur Malloc_Block.next ?? !! 
+                __malloc_free_list__ cur Malloc_Block.next ?? !!
             end
 
-            cur sizeof(Malloc_Block) + return 
+            cur 1 + ptr@any return
         end
-        
-        prev let cur
-        cur Malloc_Block.next ?? let cur 
+
+        cur let prev
+        cur Malloc_Block.next ?? let cur
     end
 
-    sizeof(Malloc_Block) size + let total
-    total sbrk let b
+    sizeof@Malloc_Block size + let total
+    total sbrk ptr@Malloc_Block let b
     if b NULL = then NULL return end
 
     b Malloc_Block.size size !!
-    b sizeof(Malloc_Block) + 
+    b 1 + ptr@any
 end
 
 func free ptr@any : in
@@ -61,7 +62,7 @@ func free ptr@any : in
 
     if pt NULL = then return end
 
-    pt sizeof(Malloc_Block) - let b
+    pt ptr@Malloc_Block 1 - let b
     b Malloc_Block.next __malloc_free_list__ ?? !!
     __malloc_free_list__ b !!
 end
@@ -84,7 +85,7 @@ func realloc ptr@any int64 : ptr@any in
 
     new_size align_up let new_size
 
-    old_block sizeof(Malloc_Block) - let b
+    old_block ptr@Malloc_Block 1 - let b
     b Malloc_Block.size ?? let old_size
 
     if new_size old_size = then old_block return end

@@ -25,7 +25,12 @@ func sys_brk ptr@any : ptr@any in
     SYS_BRK swap __syscall1__ ptr@any
 end
 
-func sys_nanosleep ptr@int64 ptr@int64 : int64 in
+struct Timespec in
+    tv_sec int64
+    tv_nsec int64
+end
+
+func sys_nanosleep ptr@Timespec ptr@Timespec : int64 in
     let rqtp rmtp
     SYS_NANOSLEEP rqtp rmtp __syscall2__
 end

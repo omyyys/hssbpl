@@ -2,14 +2,14 @@
 
 hssbpl is a compiler and interpreter for SBPL, a small, statically typed, stack-based programming language. The compiler is written in Haskell and compiles `.sbpl` source files into NASM assembly for Linux x86-64. NASM and `ld` then produce a native executable without a C runtime.
 
-SBPL uses postfix notation: values are pushed onto a data stack, and operators and function calls consume their arguments from that stack. The language supports functions with declared stack effects, local and global bindings, typed pointers, arrays, conditionals, loops, and a simple source preprocessor. Its standard library is itself written in SBPL.
+SBPL uses postfix notation: values are pushed onto a data stack, and operators and function calls consume their arguments from that stack. The language supports functions with declared stack effects, local and global bindings, typed pointers, arrays, structs, conditionals, loops, and a simple source preprocessor. Its standard library is itself written in SBPL.
 
 ## Requirements and build
 
 - Linux on x86-64
 - GHC, including the Haskell `split` package
 - NASM and GNU `ld` (binutils)
-- Python 3, to run the test suite
+- Python 3 and pytest to run the test suite
 
 Clone the repository and build the compiler from its root directory:
 
@@ -102,6 +102,27 @@ numbers 0 42 int64$$
 numbers 0 int64?? print   ; 42
 ```
 
+### Structs
+
+Declare a struct at the top level with a name and a type for each field.
+
+```sbpl
+struct Point in
+    x int64
+    y int64
+end
+
+var p Point
+p Point.x 10 !!
+p Point.y 20 !!
+p Point.x ?? p Point.y ?? + print   ; 30
+sizeof@Point print                  ; 16
+```
+
+`p` pushes a `ptr@Point`. The word `Point.x` consumes that pointer and pushes a `ptr@int64` to the field. Use `??` and `!!` to read and write individual fields. Whole structs cannot be loaded or stored on the stack. Functions take and return struct pointers such as `ptr@Point`.
+
+`sizeof@Point` gives the size in bytes, including alignment padding. With `declare points Point 3`, `points 1 +` points to the second element. Structs can contain other structs inline. Recursive links must use pointers, as in `struct Node in value int64 next ptr@Node end`.
+
 ### Functions and control flow
 
 A function declares the types it consumes before `:` and the types it leaves on the stack after it. Either side can be empty:
@@ -150,7 +171,7 @@ SIZE DOUBLE print   ; 16
 
 ## Standard library
 
-All modules are in `std/` and can be loaded with `include` once the include search path is configured.
+`include` looks first in the directory of the including file, then in `std/` next to the `hssbpl` executable.
 
 | Module | Contents |
 | --- | --- |
@@ -165,7 +186,7 @@ All modules are in `std/` and can be loaded with `include` once the include sear
 
 These modules are implementations in SBPL rather than bindings to libc. Higher-level modules include their own dependencies, so most programs only need to include the library modules they use directly.
 
-## Examples and tests
+## Examples
 
 `examples/` contains larger programs demonstrating the language.
 
@@ -175,8 +196,24 @@ Compile and run an example in the same way as any other source file, for instanc
 ./hssbpl -r examples/rule110.sbpl
 ```
 
-The `tests/` directory contains 23 `.sbpl` programs and matching `.txt` files with expected standard output. After building the compiler and configuring the standard-library path, run:
+## Tests
+
+From the repository root, install the test dependencies and run pytest. The suite builds its own compiler in a temporary directory and links `std/` there automatically.
 
 ```sh
-python3 test.py -f tests
+python3 -m pip install -r requirements-dev.txt
+python3 -m pytest
 ```
+
+Use `python3 -m pytest -m native` or `python3 -m pytest -m interpreter` to run one backend, or `python3 -m pytest -k struct` to focus on structs.
+
+| Fixture directory | Backends | Expected result |
+| --- | --- | --- |
+| `tests/shared/`, `tests/native/` | Both | Exact stdout in a matching `.txt` file |
+| `tests/interpreter/` | Interpreter | Exact stdout in a matching `.txt` file |
+| `tests/errors/typecheck/` | Both | First diagnostic in a matching `.err` file |
+| `tests/errors/runtime/` | Interpreter | First diagnostic in a matching `.err` file |
+
+To add a case, place a `.sbpl` program and its expected result in the same directory with the same base name. For diagnostics, omit the filename and start with the line and column.
+
+Run `python3 -m pytest --update-golden` to regenerate expected stdout. For programs tested on both backends, pytest checks that their outputs agree before writing the `.txt` file. Review the changes before committing. The command leaves `.err` files unchanged.

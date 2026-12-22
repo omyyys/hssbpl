@@ -10,7 +10,7 @@ func log2_i64 int64 : int64 in
     let n
     0 let p
 
-    while n 1 > do 
+    while n 1 > do
         n 1 >> let n
         p 1 + let p
     end
@@ -34,12 +34,12 @@ func reverse_bits int64 int64 : int64 in
     r
 end
 
-func bit_reversal_permute ptr@ptr@any int64 : in
+func bit_reversal_permute ptr@Complex int64 : in
     let a size
 
     size log2_i64 let bits
-    
-    0.0 0.0 complex let tmp
+
+    var tmp Complex
 
     0 let i
     while i size < do
@@ -47,27 +47,25 @@ func bit_reversal_permute ptr@ptr@any int64 : in
 
         if j i > then
             tmp a i complex?? complexcpy
-            a i a j complex?? complex$$ 
+            a i a j complex?? complex$$
             a j tmp complex$$
         end
-        
+
         i 1 + let i
     end
-
-    tmp free
 end
 
-func fft_inplace_sign ptr@ptr@any int64 int64 : bool in
-    let a size sign 
+func fft_inplace_sign ptr@Complex int64 int64 : bool in
+    let a size sign
     if size is_power_of_two? ! then false return end
 
     a size bit_reversal_permute
 
-    0.0 0.0 complex let w
-    0.0 0.0 complex let u
-    0.0 0.0 complex let v
-    
-    2 let len 
+    var w Complex
+    var u Complex
+    var v Complex
+
+    2 let len
     while len size <= do
         sign float64 _2_PI * len float64 / let angle_step
 
@@ -75,9 +73,6 @@ func fft_inplace_sign ptr@ptr@any int64 int64 : bool in
         while i size < do
             0 let j
             while j len 2 / < do
-                0.0 0.0 u complex_into
-                0.0 0.0 v complex_into
-
                 angle_step j float64 * let angle
                 0.0 angle w complex_into
                 w w cexp
@@ -90,22 +85,21 @@ func fft_inplace_sign ptr@ptr@any int64 int64 : bool in
 
                 j 1 + let j
             end
-            
+
             i len + let i
         end
 
         len 1 << let len
     end
 
-    w free u free v free
     true
 end
 
-func fft ptr@ptr@any int64 : bool in
+func fft ptr@Complex int64 : bool in
     -1 fft_inplace_sign
 end
 
-func inverse_fft ptr@ptr@any int64 : bool in
+func inverse_fft ptr@Complex int64 : bool in
     let a size
 
     if a size 1 fft_inplace_sign ! then false return end
@@ -116,17 +110,17 @@ func inverse_fft ptr@ptr@any int64 : bool in
         a i complex?? dup size_recip swap c*s
         i 1 + let i
     end
-    
+
     true
 end
 
-func print_complex_list ptr@ptr@any int64 : in
-    let x size 
+func print_complex_list ptr@Complex int64 : in
+    let x size
 
     0 let i
     while i size < do
         i printi64 ": " prints
-        x i complex?? putcomplex 
+        x i complex?? putcomplex
 
         i 1 + let i
     end
@@ -134,24 +128,19 @@ end
 
 define N 16
 
-N sizeof(Complex) calloc ptr@ptr@any let x
+declare x Complex N
 
 10 srand ; deterministic but still random input
-
-0.0 0.0 complex let c
 
 ; populate with random entries [0, 1]
 0 let i
 while i N < do
-    random random c complex_into
-    x i c complex$$
+    random random x i + complex_into
     i 1 + let i
 end
 
-c free
-
 "x : " puts
-x N print_complex_list 
+x N print_complex_list
 
 x N fft drop
 

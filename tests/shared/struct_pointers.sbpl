@@ -1,0 +1,44 @@
+include "stdio.sbpl"
+include "malloc.sbpl"
+
+struct Node in
+    value int64
+    next ptr@Node
+    owner ptr@List
+end
+struct List in head ptr@Node end
+
+func link ptr@Node ptr@List : ptr@Node in
+    let node list
+    node Node.owner list !!
+    node Node.next list List.head ?? !!
+    list List.head node !!
+    node
+end
+
+func sum ptr@List : int64 in
+    List.head ?? let node
+    0
+    while node NULL != do
+        node Node.value ?? +
+        node Node.next ?? let node
+    end
+end
+
+func test : in
+    var list List
+    list List.head NULL ptr@Node !!
+    declare nodes Node 3
+    nodes 2 + nodes - print
+    2 nodes + 1 - nodes - print
+    1 nodes 2 + - nodes - print
+    nodes list link Node.value 10 !!
+    nodes 2 + list link Node.value 20 !!
+    sizeof@Node malloc ptr@Node let heap
+    heap list link Node.value 30 !!
+    if heap Node.owner ?? List.head ?? heap = then
+        list sum print
+    end
+    heap free
+end
+test

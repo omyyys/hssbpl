@@ -1,9 +1,10 @@
 include "math.sbpl"
 include "malloc.sbpl"
 
-define Complex.real 0 + ptr@float64
-define Complex.imag sizeof(float64) + ptr@float64
-define sizeof(Complex) 2 sizeof(float64) *
+struct Complex in
+    real float64
+    imag float64
+end
 
 define c+ cadd
 define c- csub
@@ -11,62 +12,62 @@ define c* cmul
 define c*s cscale
 define c/ cdiv
 
-func complex_into float64 float64 ptr@any : in
+func complex_into float64 float64 ptr@Complex : in
     let x y c
 
     c Complex.real x !!
     c Complex.imag y !!
 end
 
-func complexcpy ptr@any ptr@any : in sizeof(Complex) memcpy end
+func complexcpy ptr@Complex ptr@Complex : in sizeof@Complex memcpy end
 
-func complex float64 float64 : ptr@any in 
-    let x y 
-    
-    sizeof(Complex) malloc let c
-    if c NULL = then NULL return end
+func complex float64 float64 : ptr@Complex in
+    let x y
+
+    sizeof@Complex malloc ptr@Complex let c
+    if c NULL = then c return end
 
     x y c complex_into
     c
 end
 
-func uncomplex ptr@any : float64 float64 in
+func uncomplex ptr@Complex : float64 float64 in
     dup Complex.real ?? swap Complex.imag ??
 end
 
-func complex?? ptr@ptr@any int64 : ptr@any in 
-    sizeof(Complex) * swap ptr@any swap +
+func complex?? ptr@Complex int64 : ptr@Complex in
+    +
 end
 
-func complex$$ ptr@ptr@any int64 ptr@any : in 
+func complex$$ ptr@Complex int64 ptr@Complex : in
     let c
-    complex?? c sizeof(Complex) memcpy
+    complex?? c complexcpy
 end
 
-func real ptr@any : float64 in Complex.real ?? end 
-func imag ptr@any : float64 in Complex.imag ?? end
+func real ptr@Complex : float64 in Complex.real ?? end
+func imag ptr@Complex : float64 in Complex.imag ?? end
 
-func cadd ptr@any ptr@any ptr@any : in
+func cadd ptr@Complex ptr@Complex ptr@Complex : in
     let result
     uncomplex let x2 y2
     uncomplex let x1 y1
 
-    x1 x2 + 
-    y1 y2 + 
+    x1 x2 +
+    y1 y2 +
     result complex_into
 end
 
-func csub ptr@any ptr@any ptr@any : in
+func csub ptr@Complex ptr@Complex ptr@Complex : in
     let result
     uncomplex let x2 y2
     uncomplex let x1 y1
 
-    x1 x2 - 
+    x1 x2 -
     y1 y2 -
     result complex_into
 end
 
-func cmul ptr@any ptr@any ptr@any : in
+func cmul ptr@Complex ptr@Complex ptr@Complex : in
     let result
     uncomplex let x2 y2
     uncomplex let x1 y1
@@ -74,9 +75,9 @@ func cmul ptr@any ptr@any ptr@any : in
     x1 x2 * y1 y2 * -
     x1 y2 * y1 x2 * +
     result complex_into
-end 
+end
 
-func cscale ptr@any float64 ptr@any : in
+func cscale ptr@Complex float64 ptr@Complex : in
     let scalar result
     uncomplex let x y
 
@@ -84,7 +85,7 @@ func cscale ptr@any float64 ptr@any : in
     result complex_into
 end
 
-func cdiv ptr@any ptr@any ptr@any : in
+func cdiv ptr@Complex ptr@Complex ptr@Complex : in
     let result
     uncomplex let y1 y2
     uncomplex let x1 x2
@@ -98,38 +99,38 @@ func cdiv ptr@any ptr@any ptr@any : in
     result cscale
 end
 
-func cabs ptr@any : float64 in
-    uncomplex 
+func cabs ptr@Complex : float64 in
+    uncomplex
     dup * swap dup * + sqrt
 end
 
-func cconj ptr@any ptr@any : in 
+func cconj ptr@Complex ptr@Complex : in
     let result
     uncomplex let x y
 
     x y negf64 result complex_into
 end
 
-func cexp ptr@any ptr@any : in
+func cexp ptr@Complex ptr@Complex : in
     let result
     uncomplex let x y
 
-    y cos x exp * 
+    y cos x exp *
     y sin x exp *
 
     result complex_into
 end
 
-func printcomplex ptr@any : in
+func printcomplex ptr@Complex : in
     uncomplex let x y
-    
-    if y 0.0 >= then 
+
+    if y 0.0 >= then
         x printf64 " + " prints y printf64 'i' putchar
-    else 
+    else
         x printf64 " - " prints y negf64 printf64 'i' putchar
     end
 end
 
-func putcomplex ptr@any : in
+func putcomplex ptr@Complex : in
     printcomplex '\n' putchar
 end

@@ -88,9 +88,9 @@ func sleep float64 : in
     time_s int64 let s_part 
     time_s s_part float64 - 1000000000.0 * int64 let nano_part
 
-    declare rqtp int64 2 
-    rqtp 0 s_part int64$$
-    rqtp 1 nano_part int64$$
+    var rqtp Timespec
+    rqtp Timespec.tv_sec s_part !!
+    rqtp Timespec.tv_nsec nano_part !!
 
     rqtp NULL sys_nanosleep drop 
 end

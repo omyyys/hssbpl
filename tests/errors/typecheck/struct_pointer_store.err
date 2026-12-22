@@ -1,0 +1,1 @@
+5:12: type error: store type mismatch: expected ptr@ptr@A but value is ptr@B

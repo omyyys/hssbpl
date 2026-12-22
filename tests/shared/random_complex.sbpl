@@ -13,3 +13,11 @@ c real int64 print
 c imag int64 print
 a free b free c free
 4.0 sqrt int64 print
+
+declare values Complex 2
+1.0 2.0 values complex_into
+values 1 values complex$$
+values Complex.real 9.0 !!
+values 1 complex?? real int64 print
+values 1 + Complex.imag ?? int64 print
+values 1 complex?? values - sizeof@Complex = print

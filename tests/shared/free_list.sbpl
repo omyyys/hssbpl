@@ -1,0 +1,14 @@
+include "malloc.sbpl"
+
+8 malloc let small
+32 malloc let large
+large free
+small free
+
+; Skip the smaller head, then reuse it on the next allocation.
+32 malloc let a
+8 malloc let b
+a large = print
+b small = print
+a free
+b free

@@ -4,7 +4,9 @@ endif
 
 syntax keyword SBPLKeywords if then elif else while do func return struct include define declare let var end in
 syntax match SBPLStdOps /\v(^|[^A-Za-z0-9_])\zs(__syscall[1-6]__|print|swap|dup|drop|reach)\ze([^A-Za-z0-9_]|$)/
-syntax match SBPLTypeNames /\<\%(int64\|float64\|char\|ptr\|string\|bool\|any\)\%(@\%(int64\|float64\|char\|ptr\|string\|bool\|any\)\)*\ze\(\s\|$\)/
+syntax match SBPLTypeNames /\<\%(int64\|float64\|char\|ptr\|string\|bool\|any\)\ze\%([[:space:];:]\|$\)/
+" Match named types even when their struct declarations are in another file.
+syntax match SBPLTypeNames #\S\@<!\%(\%(ptr@\)\+\|sizeof@\)[[:alpha:]_][[:alnum:]_&?!$()+/*-]*\ze\%([[:space:];:]\|$\)#
 
 syntax match SBPLCommentLine /;.*/
 

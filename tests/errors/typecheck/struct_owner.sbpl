@@ -1,0 +1,4 @@
+struct A in x int64 end
+struct B in x int64 end
+var b B
+b A.x

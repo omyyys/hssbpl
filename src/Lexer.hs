@@ -42,6 +42,7 @@ data TokenType
 
     | TokDefine
     | TokFunc
+    | TokStruct
     | TokReturn
     | TokIn
     | TokEnd
@@ -325,6 +326,7 @@ classifyWordAt startPos word = makeTokenAt startPos tokType word
   where
     tokType = case word of
         "func"    -> TokFunc
+        "struct"  -> TokStruct
         "return"  -> TokReturn
         "in"      -> TokIn
         "end"     -> TokEnd
@@ -342,7 +344,7 @@ classifyWordAt startPos word = makeTokenAt startPos tokType word
              else TokIdent word
 
 isStdop :: String -> Bool
-isStdop word = (word `elem` wordStdops) || ("ptr@" `isPrefixOf` word)
+isStdop word = word `elem` wordStdops || any (`isPrefixOf` word) ["ptr@", "sizeof@"]
 
 wordStdops :: [String]
 wordStdops =

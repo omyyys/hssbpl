@@ -1,0 +1,5 @@
+struct A in link ptr@A end
+struct B in link ptr@B end
+var a A
+var b B
+a A.link b !!

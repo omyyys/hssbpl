@@ -1,0 +1,37 @@
+struct Record in
+    kind char
+    color RGB
+    weight float64
+    loc Point
+    flag char
+end
+
+struct RGB in r char g char b char end
+struct Point in x int64 y int64 end
+
+sizeof@RGB print
+sizeof@Point print
+sizeof@Record print
+var item Record
+item Record.color item - print
+item Record.weight item - print
+item Record.loc Point.y item - print
+item Record.flag item - print
+
+item Record.kind 'K' !!
+item Record.color RGB.g 'G' !!
+item Record.weight 3.5 !!
+item Record.loc Point.y 42 !!
+item Record.flag 'F' !!
+item Record.kind ?? int64 print
+item Record.color RGB.g ?? int64 print
+item Record.weight ?? 2.0 * int64 print
+item Record.loc Point.y ?? print
+item Record.flag ?? int64 print
+
+declare pixels RGB 3
+pixels 2 + RGB.b 'B' !!
+pixels ptr@char 8 + ?? int64 print
+declare raw char sizeof@Record 2 *
+raw ptr@Record 1 + Record.flag 'X' !!
+raw 72 + ?? int64 print

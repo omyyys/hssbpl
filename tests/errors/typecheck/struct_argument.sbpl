@@ -1,0 +1,5 @@
+struct A in x int64 end
+struct B in x int64 end
+func get ptr@A : int64 in A.x ?? end
+var b B
+b get

@@ -1,5 +1,13 @@
 module Parser
     ( Program(..)
+    , ParsedProgram(..)
+    , Layouts
+    , storageType
+    , structSize
+    , fieldAccess
+    , resolveSize
+    , parseTypeString
+    , sizeofType
     , Function(..)
     , TypeSig(..)
     , Type(..)
@@ -12,8 +20,13 @@ module Parser
     ) where
 
 import Lexer
-import Control.Monad (when)
-import Data.List (intercalate)
+import Control.Monad (foldM, when)
+import Data.Graph (SCC(..), stronglyConnComp)
+import Data.List (foldl', stripPrefix, tails)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+
+data ParsedProgram = ParsedProgram Layouts Program deriving (Eq, Show)
 
 data Program = Program
     { progFuncs    :: [Function]
@@ -37,6 +50,7 @@ data Type
     | TFloat64
     | TChar
     | TPtr Type
+    | TStruct String
     | TAny
     deriving (Eq, Show)
 
@@ -66,11 +80,13 @@ data Expr
 
 data ParserState = ParserState
     { psTokens :: [Token]
+    , psNames  :: Set.Set String
     , psPos    :: Position
     } deriving (Show)
 
 data TopLevelItem
     = ItemFunc Function
+    | ItemStruct String Position [(String, Type)]
     | ItemStmt Statement
     deriving (Show)
 
@@ -95,22 +111,24 @@ instance Monad Parser where
         Left err -> Left err
         Right (a, s') -> runParser (k a) s'
 
-parseProgram :: String -> [Token] -> Either String Program
+parseProgram :: String -> [Token] -> Either String ParsedProgram
 parseProgram filename tokens = case runParser program (initialParserState tokens) of
     Left err -> Left err
     Right (prog, _) -> Right prog
   where
     initialParserState toks = ParserState
         { psTokens = toks
+        , psNames = Set.fromList [name | Token TokStruct _ _ : Token (TokIdent name) _ _ : _ <- tails toks]
         , psPos = Position filename 1 1
         }
 
-program :: Parser Program
+program :: Parser ParsedProgram
 program = do
     skipEOLs
     items <- parseTopLevelItems
     eof
-    return $ groupItems items
+    layouts <- buildLayouts [(name, pos, fields) | ItemStruct name pos fields <- items]
+    return $ ParsedProgram layouts (groupItems items)
   where
     groupItems items = Program
         { progFuncs    = [func | ItemFunc func <- items]
@@ -132,6 +150,7 @@ parseTopLevelItem :: Parser TopLevelItem
 parseTopLevelItem = do
     tok <- peek
     case tokenType tok of
+        TokStruct  -> parseStruct
         TokFunc    -> ItemFunc <$> parseFunction
         _          -> ItemStmt <$> parseStatement
 
@@ -164,49 +183,145 @@ parseTypeSig = do
     consume TokColon
     outputs <- parseTypes
 
-    validateSigTypes inputs
-    validateSigTypes outputs
-
     return $ TypeSig inputs outputs
 
-validateSigTypes :: [Type] -> Parser ()
-validateSigTypes = mapM_ validateOne
-  where
-    validateOne t =
-      case t of
-        TAny -> parserError "function signatures cannot use 'any' (use ptr@any or a concrete type)"
-        _ -> return ()
-
 parseTypes :: Parser [Type]
-parseTypes = many parseType
+parseTypes = do
+    tok <- peek
+    case tokenType tok of
+        TokIdent _ -> more
+        TokStdop _ -> more
+        _ -> return []
+  where
+    more = do
+        t <- parseType
+        case t of
+            TStruct name -> parserError ("struct " ++ name ++ " must be passed by pointer")
+            TAny -> parserError "function signatures cannot use 'any' (use ptr@any or a concrete type)"
+            _ -> (t :) <$> parseTypes
 
 parseType :: Parser Type
 parseType = do
     tok <- nextToken
     case tokenType tok of
-        TokStdop s -> parse_type_string (tokenPos tok) s
-        TokIdent s -> parse_type_string (tokenPos tok) s
+        TokStdop s -> checkedType (tokenPos tok) s
+        TokIdent s -> checkedType (tokenPos tok) s
         _ -> parserErrorAt (tokenPos tok) "expected type"
-  where
-    parse_type_string pos s =
-        case s of
-            "int64"   -> return TInt64
-            "float64" -> return TFloat64
-            "char"    -> return TChar
-            "any"     -> return TAny
-            _ ->
-                case strip_prefix "ptr@" s of
-                    Just rest -> do
-                        inner <- parse_type_string pos rest
-                        return (TPtr inner)
-                    Nothing ->
-                        parserErrorAt pos ("unknown type: " ++ s)
 
-strip_prefix :: String -> String -> Maybe String
-strip_prefix pref str =
-    if take (length pref) str == pref
-        then Just (drop (length pref) str)
-        else Nothing
+checkedType :: Position -> String -> Parser Type
+checkedType pos word = do
+    names <- Parser $ \s -> Right (psNames s, s)
+    case parseTypeString (`Set.member` names) word of
+        Just t -> return t
+        Nothing -> parserErrorAt pos ("unknown type: " ++ word)
+
+parseTypeString :: (String -> Bool) -> String -> Maybe Type
+parseTypeString known word = case word of
+    "int64"   -> Just TInt64
+    "float64" -> Just TFloat64
+    "char"    -> Just TChar
+    "any"     -> Just TAny
+    _ | Just inner <- stripPrefix "ptr@" word -> TPtr <$> parseTypeString known inner
+      | known word -> Just (TStruct word)
+      | otherwise -> Nothing
+
+parseStruct :: Parser TopLevelItem
+parseStruct = do
+    consume TokStruct
+    pos <- tokenPos <$> peek
+    name <- expectIdent
+    when (name == "any" || any (`elem` ".@") name) $
+        parserErrorAt pos ("invalid struct name: " ++ name)
+    skipEOLs
+    consume TokIn
+    fields <- parseFields Set.empty
+    when (null fields) $ parserErrorAt pos "struct must have at least one field"
+    return (ItemStruct name pos fields)
+  where
+    parseFields seen = do
+        skipEOLs
+        tok <- peek
+        case tokenType tok of
+            TokEnd -> advance >> return []
+            _ -> do
+                field <- expectIdent
+                when (Set.member field seen) $
+                    parserErrorAt (tokenPos tok) ("duplicate field: " ++ field)
+                t <- parseType
+                when (t == TAny) $ parserError "field type cannot be any (use ptr@any)"
+                rest <- parseFields (Set.insert field seen)
+                return ((field, t) : rest)
+
+data Layout = Layout
+    { layoutSize :: Integer
+    , layoutAlignment :: Integer
+    , layoutFields :: Map.Map String (Integer, Type)
+    } deriving (Eq, Show)
+
+type Layouts = Map.Map String Layout
+
+sizeofType :: Type -> Maybe Int
+sizeofType t = case t of
+    TInt64   -> Just 8
+    TFloat64 -> Just 8
+    TPtr _   -> Just 8
+    TChar    -> Just 1
+    TAny     -> Just 1
+    TStruct _ -> Nothing
+
+-- Only inline fields impose an ordering on layout computation.
+buildLayouts :: [(String, Position, [(String, Type)])] -> Parser Layouts
+buildLayouts defs = do
+    _ <- foldM unique Set.empty defs
+    foldM build Map.empty (stronglyConnComp nodes)
+  where
+    unique seen (name, pos, _)
+        | Set.member name seen = parserErrorAt pos ("duplicate struct: " ++ name)
+        | otherwise = return (Set.insert name seen)
+    nodes = [(def, name, [dep | (_, TStruct dep) <- fields])
+            | def@(name, _, fields) <- defs]
+    build _ (CyclicSCC cycleDefs) =
+        let (name, pos, _) = head cycleDefs
+        in parserErrorAt pos ("recursive by-value struct: " ++ name)
+    build layouts (AcyclicSCC (name, pos, fields)) = do
+        let Layout end alignment offsets = foldl' (place layouts) (Layout 0 1 Map.empty) fields
+            size = align end alignment
+        when (size > toInteger (maxBound :: Int) - 7) $
+            parserErrorAt pos ("struct too large: " ++ name)
+        return (Map.insert name (Layout size alignment offsets) layouts)
+
+    place layouts (Layout end alignment offsets) (field, t) =
+        let (size, a) = case sizeofType t of
+                Just n -> (toInteger n, toInteger n)
+                Nothing -> let nested = layouts Map.! showType t
+                           in (layoutSize nested, layoutAlignment nested)
+            offset = align end a
+        in Layout (offset + size) (max alignment a) (Map.insert field (offset, t) offsets)
+    align n a = n + (-n) `mod` a
+
+structSize :: Layouts -> String -> Integer
+structSize layouts name = layoutSize (layouts Map.! name)
+
+-- Struct storage is byte-addressed
+storageType :: Type -> Type
+storageType (TStruct _) = TChar
+storageType (TPtr t) = TPtr (storageType t)
+storageType t = t
+
+resolveSize :: Layouts -> Expr -> Expr
+resolveSize layouts (EStdop word pos)
+    | Just name <- stripPrefix "sizeof@" word = EIntLit (structSize layouts name) pos
+resolveSize _ expr = expr
+
+fieldAccess :: Layouts -> String -> Position -> Maybe (Either String (Type, Type, [Expr]))
+fieldAccess layouts word pos = do
+    let (name, suffix) = break (== '.') word
+    '.':field <- Just suffix
+    layout <- Map.lookup name layouts
+    return $ case Map.lookup field (layoutFields layout) of
+        Nothing -> Left ("unknown field: " ++ word)
+        Just (offset, t) -> Right (TPtr (TStruct name), TPtr t,
+            [EStdop "ptr@char" pos, EIntLit offset pos, EStdop "+" pos, EStdop ("ptr@" ++ showType (storageType t)) pos])
 
 parseBlock :: Parser Block
 parseBlock = do
@@ -352,7 +467,16 @@ parseExpr = do
         TokFloatLit f  -> return $ EFloatLit f (tokenPos tok)
         TokStringLit s -> return $ EStringLit s (tokenPos tok)
         TokCharLit c   -> return $ ECharLit c (tokenPos tok)
-        TokStdop op    -> return $ EStdop op (tokenPos tok)
+        TokStdop op
+            | Just name <- stripPrefix "sizeof@" op -> do
+                names <- Parser $ \s -> Right (psNames s, s)
+                when (Set.notMember name names) $
+                    parserErrorAt (tokenPos tok) ("unknown struct: " ++ name)
+                return $ EStdop op (tokenPos tok)
+            | Just _ <- stripPrefix "ptr@" op -> do
+                _ <- checkedType (tokenPos tok) op
+                return $ EStdop op (tokenPos tok)
+            | otherwise -> return $ EStdop op (tokenPos tok)
         TokIdent name  -> return $ EIdent name (tokenPos tok)
         _ -> parserErrorAt (tokenPos tok) $
             "unexpected token in expression: " ++ show (tokenType tok)
@@ -371,23 +495,6 @@ consumeEOL = do
         TokEOL -> advance
         TokEOF -> return ()
         _      -> return ()
-
-many :: Parser a -> Parser [a]
-many p = do
-    result <- optional p
-    case result of
-        Nothing -> return []
-        Just x  -> do
-            xs <- many p
-            return (x : xs)
-
-optional :: Parser a -> Parser (Maybe a)
-optional p = (Just <$> p) `catchParser` (\_ -> return Nothing)
-
-catchParser :: Parser a -> (String -> Parser a) -> Parser a
-catchParser (Parser p) handler = Parser $ \s -> case p s of
-    Left err -> runParser (handler err) s
-    Right result -> Right result
 
 peek :: Parser Token
 peek = Parser $ \s -> case psTokens s of
@@ -451,3 +558,4 @@ showType TFloat64  = "float64"
 showType TChar     = "char"
 showType (TPtr t)  = "ptr@" ++ showType t
 showType TAny      = "any"
+showType (TStruct name) = name

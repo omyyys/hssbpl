@@ -130,11 +130,11 @@ def test_time(guest):
         var now int64
         now sys_time now ?? = print
         time 0 > print
-        declare ts int64 2
-        ts 0 0 int64$$
-        ts 1 1000000 int64$$
+        var ts Timespec
+        ts Timespec.tv_sec 0 !!
+        ts Timespec.tv_nsec 1000000 !!
         ts NULL sys_nanosleep print
-        ts 1 -1 int64$$
+        ts Timespec.tv_nsec -1 !!
         ts NULL sys_nanosleep print
     """), b"1\n1\n0\n-22\n")
 
@@ -168,3 +168,14 @@ def test_open_and_close(guest, tmp_path):
         3 fd __syscall1__ print
         3 fd __syscall1__ print
     """), b"1\nx0\n-9\n")
+
+
+def test_struct_include(guest, tmp_path):
+    (tmp_path / "point.sbpl").write_text("struct Point in x int64 y int64 end\n")
+    check(guest("""
+        var p Point
+        include "point.sbpl"
+        include "point.sbpl"
+        p Point.y 42 !!
+        p Point.y ?? print
+    """), b"42\n")
