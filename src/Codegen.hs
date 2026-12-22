@@ -2,6 +2,8 @@ module Codegen
     ( generateNASMx86_64 ) where
 
 import Typecheck
+import Data.Int (Int64)
+import GHC.Float (castDoubleToWord64)
 import Parser
 import Lexer (Position(..))
 import Data.List (intercalate, isPrefixOf)
@@ -47,69 +49,34 @@ blankLine = ""
 hardcodeRuntime :: [String]
 hardcodeRuntime =
     [ "__print_int__:"
-    , tab ++ "push rbp"
-    , tab ++ "mov rbp, rsp"
-    , tab ++ "sub rsp, 48"
-    , tab ++ "mov DWORD [rbp-36], edi"
-    , tab ++ "mov DWORD [rbp-4], 1"
-    , tab ++ "mov eax, DWORD [rbp-4]"
-    , tab ++ "cdqe"
-    , tab ++ "mov edx, 16"
-    , tab ++ "sub rdx, rax"
-    , tab ++ "mov BYTE [rbp-32+rdx], 10"
-    , ".L2:"
-    , tab ++ "mov edx, DWORD [rbp-36]"
-    , tab ++ "movsx rax, edx"
-    , tab ++ "imul rax, rax, 1717986919"
-    , tab ++ "shr rax, 32"
-    , tab ++ "mov ecx, eax"
-    , tab ++ "sar ecx, 2"
-    , tab ++ "mov eax, edx"
-    , tab ++ "sar eax, 31"
-    , tab ++ "sub ecx, eax"
-    , tab ++ "mov eax, ecx"
-    , tab ++ "sal eax, 2"
-    , tab ++ "add eax, ecx"
-    , tab ++ "add eax, eax"
-    , tab ++ "mov ecx, edx"
-    , tab ++ "sub ecx, eax"
-    , tab ++ "mov eax, ecx"
-    , tab ++ "lea ecx, [rax+48]"
-    , tab ++ "mov eax, DWORD [rbp-4]"
-    , tab ++ "lea edx, [rax+1]"
-    , tab ++ "mov DWORD [rbp-4], edx"
-    , tab ++ "cdqe"
-    , tab ++ "mov edx, 15"
-    , tab ++ "sub rdx, rax"
-    , tab ++ "mov eax, ecx"
-    , tab ++ "mov BYTE [rbp-32+rdx], al"
-    , tab ++ "mov eax, DWORD [rbp-36]"
-    , tab ++ "movsx rdx, eax"
-    , tab ++ "imul rdx, rdx, 1717986919"
-    , tab ++ "shr rdx, 32"
-    , tab ++ "mov ecx, edx"
-    , tab ++ "sar ecx, 2"
-    , tab ++ "cdq"
-    , tab ++ "mov eax, ecx"
-    , tab ++ "sub eax, edx"
-    , tab ++ "mov DWORD [rbp-36], eax"
-    , tab ++ "cmp DWORD [rbp-36], 0"
-    , tab ++ "jne .L2"
-    , tab ++ "mov eax, DWORD [rbp-4]"
-    , tab ++ "cdqe"
-    , tab ++ "mov edx, 16"
-    , tab ++ "sub rdx, rax"
-    , tab ++ "lea rax, [rbp-32]"
-    , tab ++ "lea rcx, [rax+rdx]"
-    , tab ++ "mov eax, DWORD [rbp-4]"
-    , tab ++ "mov edx, eax"
-    , tab ++ "mov rsi, rcx"
+    , tab ++ "sub rsp, 32"
+    , tab ++ "lea rsi, [rsp+31]"
+    , tab ++ "mov byte [rsi], 10"
+    , tab ++ "mov rax, rdi"
+    , tab ++ "test rax, rax"
+    , tab ++ "jns .digits"
+    , tab ++ "neg rax"
+    , ".digits:"
+    , tab ++ "mov ecx, 10"
+    , ".digit:"
+    , tab ++ "xor edx, edx"
+    , tab ++ "div rcx"
+    , tab ++ "add dl, 48"
+    , tab ++ "dec rsi"
+    , tab ++ "mov [rsi], dl"
+    , tab ++ "test rax, rax"
+    , tab ++ "jnz .digit"
+    , tab ++ "test rdi, rdi"
+    , tab ++ "jns .write"
+    , tab ++ "dec rsi"
+    , tab ++ "mov byte [rsi], 45"
+    , ".write:"
+    , tab ++ "lea rdx, [rsp+32]"
+    , tab ++ "sub rdx, rsi"
     , tab ++ "mov edi, 1"
-    , tab ++ "mov eax, 0"
-    , tab ++ "mov rax, 1"
+    , tab ++ "mov eax, 1"
     , tab ++ "syscall"
-    , tab ++ "nop"
-    , tab ++ "leave"
+    , tab ++ "add rsp, 32"
     , tab ++ "ret"
     , blankLine
     ]
@@ -246,22 +213,9 @@ preallocGlobalAddr name elemType countExprs pos st =
 commentExpr :: Position -> String -> String 
 commentExpr pos comment = tab ++ "; " ++ show pos ++ " " ++ comment 
 
-escapeString :: String -> String
-escapeString s = intercalate ", " (toOrdIfSpecial s)
-  where
-    toOrdIfSpecial [] = []
-    toOrdIfSpecial xs =
-      let (chunk, rest) = span isNormal xs
-      in  (if null chunk then [] else ["\"" ++ chunk ++ "\""])
-          ++ case rest of
-               []     -> []
-               (c:cs) -> show (ord c) : toOrdIfSpecial cs
-
-    isNormal c = c /= '\n' && c /= '\t' && c /= '\r' && c /= '\0'
-
 genStringLiterals :: CodeGenState -> [String]
 genStringLiterals state =
-    map (\(str, label) -> label ++ ": db " ++ escapeString str ++ ", 0")
+    map (\(str, label) -> label ++ ": db " ++ intercalate ", " (map (show . ord) str ++ ["0"]))
         (Map.toList (cgsStringLiterals state))
 
 genDeclares :: Program -> [String]
@@ -339,91 +293,19 @@ genStatement (SLet vars pos) state =
     let (code, state') = genLetBinding (reverse vars) pos state
     in (code, state')
 
-genStatement (SVar name varType pos) state =
-    let varSize = sizeofTypeForDeclare varType
-        bytes0   = fromIntegral varSize
-    in 
-        let bytes  = roundUp8 (fromIntegral bytes0)
-            inFunc = cgsInFunction state
+genStatement (SVar name t pos) state =
+    genObject name t 1 pos state
 
-            (loc, state1) =
-                case Map.lookup name (cgsSymbols state) of
-                    Just existing ->
-                        (existing, state)
-
-                    Nothing ->
-                        if inFunc
-                        then
-                            let off = cgsLocalOffset state + bytes
-                            in ( LocalAddr off
-                                , state { cgsLocalOffset = off }
-                                )
-                            else
-                                let off = cgsGlobalOffset state
-                                in ( GlobalAddr off
-                                , state { cgsGlobalOffset = off + bytes }
-                                )
-
-            state2 =
-                state1 { cgsSymbols = Map.insert name loc (cgsSymbols state1) }
-
-            code =
-                [ commentExpr pos
-                    ("VAR " ++ name ++ " " ++ showType varType ++
-                     " bytes=" ++ show bytes)
-                ]
-
-        in (code, state2)
-
-genStatement (SDeclare name elemType countExprs pos) state =
-    let n =
-            case evalDeclareCount pos countExprs of
-                Left err -> error $ show err
-                Right s  -> s
-
-        elemSize = sizeofTypeForDeclare elemType
-        bytes0   = (fromInteger n) * (fromIntegral elemSize)
-
-    in if n <= 0
-        then error (show pos ++ ": declare object_count must be positive")
-        else
-            let bytes  = roundUp8 (fromIntegral bytes0)
-                inFunc = cgsInFunction state
-
-                (loc, state1) =
-                    case Map.lookup name (cgsSymbols state) of
-                        Just existing ->
-                            (existing, state)
-
-                        Nothing ->
-                            if inFunc
-                            then
-                                let off = cgsLocalOffset state + bytes
-                                in ( LocalAddr off
-                                   , state { cgsLocalOffset = off }
-                                   )
-                            else
-                                let off = cgsGlobalOffset state
-                                in ( GlobalAddr off
-                                   , state { cgsGlobalOffset = off + bytes }
-                                   )
-
-                state2 =
-                    state1 { cgsSymbols = Map.insert name loc (cgsSymbols state1) }
-
-                code =
-                    [ commentExpr pos
-                        ("DECLARE " ++ name ++ " " ++ showType elemType ++
-                         " count=" ++ show n ++ " bytes=" ++ show bytes)
-                    ]
-
-            in (code, state2)
+genStatement (SDeclare name t exprs pos) state =
+    case evalDeclareCount pos exprs of
+        Left err -> error (show err)
+        Right n -> genObject name t n pos state
 
 genStatement (SIf thenBlock elseBlock cond pos) state =
     let (condCode, state1) = genExprs cond state
         (thenCode, state2) = genBlock thenBlock state1
         (elseCode, state3) = case elseBlock of
-            Nothing -> ([], state2)
+            Nothing -> ([], state2 { cgsSymbols = cgsSymbols state1 })
             Just blk -> genBlock blk state2
         (labelElse, state4) = freshLabel "else" state3
         (labelEnd, state5) = freshLabel "endif" state4
@@ -458,7 +340,27 @@ genStatement (SWhile body cond pos) state =
         bodyCode ++
         [ tab ++ "jmp " ++ labelStart
         , labelEnd ++ ":"
-        ], state4)
+        ], state4 { cgsSymbols = cgsSymbols state1 })
+
+genObject :: String -> Type -> Integer -> Position -> CodeGen [String]
+genObject name t count pos state
+    | count <= 0 || size > toInteger (maxBound :: Int) - 7 =
+        error (show pos ++ ": invalid allocation size")
+    | otherwise =
+        let bytes = roundUp8 (fromInteger size)
+            (loc, next) = case Map.lookup name (cgsSymbols state) of
+                Just existing@(LocalAddr _) -> (existing, state)
+                Just existing@(GlobalAddr _) | not (cgsInFunction state) -> (existing, state)
+                _ | cgsInFunction state ->
+                    let off = cgsLocalOffset state + bytes
+                    in (LocalAddr off, state { cgsLocalOffset = off })
+                  | otherwise ->
+                    let off = cgsGlobalOffset state
+                    in (GlobalAddr off, state { cgsGlobalOffset = off + bytes })
+        in ([commentExpr pos ("DECLARE " ++ name ++ " bytes=" ++ show bytes)],
+            next { cgsSymbols = Map.insert name loc (cgsSymbols next) })
+  where
+    size = count * toInteger (sizeofTypeForDeclare t)
 
 genLetBinding :: [String] -> Position -> CodeGen [String]
 genLetBinding [] _ s = ([], s)
@@ -537,25 +439,25 @@ genExprs (expr:exprs) state =
 genExpr :: Expr -> CodeGen [String]
 genExpr (EIntLit n pos) state = 
     ([ commentExpr pos "PUSH INT64: " ++ show n
-     , tab ++ "mov rax, " ++ show n
+     , tab ++ "mov rax, " ++ show (fromInteger n :: Int64)
      , pushStack "rax"
      ], state)
 
 genExpr (EFloatLit f pos) state = 
     ([ commentExpr pos "PUSH FLOAT64: " ++ show f
-     , tab ++ "mov rax, __float64__(" ++ show f ++ ")"
+     , tab ++ "mov rax, " ++ show (castDoubleToWord64 f)
      , pushStack "rax"
      ], state)
 
 genExpr (ECharLit c pos) state = 
     ([ commentExpr pos "PUSH CHAR: " ++ show c
-     , tab ++ "mov rax, " ++ show (fromEnum c)
+     , tab ++ "mov rax, " ++ show (fromEnum c `mod` 256)
      , pushStack "rax"
      ], state)
 
 genExpr (EStringLit s pos) state =
     let (label, state1) = getOrCreateStringLiteral s state
-    in ([ commentExpr pos "PUSH STRING: " ++ s
+    in ([ commentExpr pos "PUSH STRING: " ++ show s
         , tab ++ "mov rax, " ++ label
         , pushStack "rax"
         ], state1)
@@ -828,7 +730,17 @@ genStdopRaw "f/" =
     , pushStack "rax"
     ]
 
-genStdopRaw "f=" = genStdopRaw "="
+genStdopRaw op | op == "f=" || op == "f!=" =
+    [ popStack "rax"
+    , popStack "rbx"
+    , tab ++ "movq xmm0, rax"
+    , tab ++ "movq xmm1, rbx"
+    , tab ++ "ucomisd xmm0, xmm1"
+    , tab ++ "sete al"
+    , tab ++ "setnp bl"
+    , tab ++ "and al, bl"
+    , tab ++ "movzx rax, al"
+    ] ++ [tab ++ "xor eax, 1" | op == "f!="] ++ [pushStack "rax"]
 
 genStdopRaw "f<" = 
     [ popStack "rax"
@@ -953,6 +865,7 @@ genStdopRaw "float64" =
     , pushStack "rax"
     ]
 
+genStdopRaw ('r':op) | Just _ <- parsePtrOp op = genStdopRaw "swap" ++ genStdopRaw op
 genStdopRaw op
   | Just (is_add, n) <- parsePtrOp op =
       [ popStack "rbx"
@@ -964,52 +877,18 @@ genStdopRaw op
 
 genStdopRaw op 
     | "ptr@" `isPrefixOf` op = []
-    | op `elem` ["int64", "char"] = []
+    | op `elem` ["int64", "float64-id"] = []
+
+genStdopRaw "char" = [popStack "rax", tab ++ "movzx rax, al", pushStack "rax"]
 
 genStdopRaw "print" = 
     [ popStack "rdi"
     , tab ++ "call __print_int__"
     ]
 
-genStdopRaw "__syscall0__" = 
-    [ popStack "rax"
-    , tab ++ "syscall"
-    , pushStack "rax"
-    ]
-
-genStdopRaw "__syscall1__" = 
-    [ popStack "rdi"
-    , popStack "rax"
-    , tab ++ "syscall"
-    , pushStack "rax"
-    ]
-
-genStdopRaw "__syscall2__" = 
-    [ popStack "rsi"
-    , popStack "rdi"
-    , popStack "rax"
-    , tab ++ "syscall"
-    , pushStack "rax"
-    ]
-
-genStdopRaw "__syscall3__" = 
-    [ popStack "rdx"
-    , popStack "rsi"
-    , popStack "rdi"
-    , popStack "rax"
-    , tab ++ "syscall"
-    , pushStack "rax"
-    ]
-
-genStdopRaw "__syscall4__" = 
-    [ popStack "r10"
-    , popStack "rdx"
-    , popStack "rsi"
-    , popStack "rdi"
-    , popStack "rax"
-    , tab ++ "syscall"
-    , pushStack "rax"
-    ]
+genStdopRaw op | Just n <- syscallArity op =
+    map popStack (reverse (take n ["rdi", "rsi", "rdx", "r10", "r8", "r9"])) ++
+    [ popStack "rax", tab ++ "syscall", pushStack "rax" ]
 
 genStdopRaw "argc" = 
     [ tab ++ "mov rax, [__argc__]"

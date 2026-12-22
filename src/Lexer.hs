@@ -7,6 +7,9 @@ module Lexer
     , showTokens
     ) where
 
+import qualified Data.Text as Text
+import qualified Data.Text.Encoding as UTF8
+import qualified Data.ByteString.Char8 as Bytes
 import Data.Char (isDigit, isAlpha, isAlphaNum, ord, digitToInt, isHexDigit, chr)
 import Numeric (showHex)
 import Data.List (isPrefixOf)
@@ -20,7 +23,7 @@ data Position = Position
     { posFile :: String
     , posLine :: Int
     , posCol  :: Int
-    } deriving (Eq)
+    } deriving (Eq, Ord)
 
 instance Show Position where
     show (Position file line col) = file ++ ":" ++ show line ++ ":" ++ show col
@@ -114,16 +117,16 @@ initialState filename input = LexerState
     }
 
 lexer :: String -> String -> IO (Either String [Token])
-lexer filename input =
-    let baseDir = takeDirectory filename
-    in do
-        result <- runLexer (lexAll baseDir) (initialState filename input)
-        return $ case result of
-            Left err -> Left err
-            Right (tokens, _) -> Right (reverse tokens)
+lexer filename input = do
+    canonical <- canonicalizePath filename
+    let initial = (initialState filename input) { lsIncluded = Set.singleton canonical }
+    result <- runLexer lexAll initial
+    return $ case result of
+        Left err -> Left err
+        Right (tokens, _) -> Right (reverse tokens)
 
-lexAll :: String -> Lexer [Token]
-lexAll baseDir = do
+lexAll :: Lexer [Token]
+lexAll = do
     skipWhitespaceAndComments
     state <- getLexerState
     case lsInput state of
@@ -140,13 +143,13 @@ lexAll baseDir = do
                         , lsPos = savedPos
                         , lsPosStack = rest
                         }
-                    lexAll baseDir
+                    lexAll
                 [] ->
                     lexerError "internal error: includeEOF marker without saved position"
 
         _ -> do
-            lexToken baseDir
-            lexAll baseDir
+            lexToken (takeDirectory (posFile (lsPos state)))
+            lexAll
 
 lexToken :: String -> Lexer ()
 lexToken baseDir = do
@@ -508,7 +511,8 @@ lexStringContents acc = do
 
         (c:_) -> do
             advance 1
-            lexStringContents (c:acc)
+            let bytes = Bytes.unpack (UTF8.encodeUtf8 (Text.singleton c))
+            lexStringContents (reverse bytes ++ acc)
   where
     escapeHelper :: Char -> Lexer (Either String String)
     escapeHelper ch = do

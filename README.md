@@ -21,16 +21,6 @@ cd hssbpl
 
 This invokes GHC on `src/Main.hs` and produces `./hssbpl`.
 
-**Standard-library path:** `src/Lexer.hs` currently contains a machine-specific include search path:
-
-```haskell
-includeSearchPaths = [ "/home/user/hssbpl/std" ]
-```
-
-Change it to the absolute path of `std/` in your checkout, then rerun `./build.sh`. Otherwise programs in `tests/` and `examples/` that use `include "stdio.sbpl"` or other library imports may fail to find those files. Includes are also searched relative to the input source file's directory.
-
-## Compiling and running programs
-
 ```sh
 ./hssbpl tests/hello_world.sbpl
 ./tests/hello_world
@@ -51,6 +41,7 @@ The command-line options are:
 | `-r`, `--run` | Run the generated executable after compilation. |
 | `-s`, `--silent` | Suppress compiler status messages. |
 | `--no-asm` | Remove the generated `.asm` file after linking. |
+| `--interpret` | Run the interpreter instead of generating code. |
 | `--unsafe` | Skip the type-checking pass. |
 
 Exactly one input file is required. The compiler uses NASM's `elf64` format and links with `ld`, rather than targeting another operating system or architecture.

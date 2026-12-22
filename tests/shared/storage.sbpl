@@ -1,0 +1,13 @@
+include "prelude.sbpl"
+
+declare xs int64 4
+xs 0 11 int64$$
+xs 1 42 int64$$
+xs 1 + let p
+p 99 !!
+xs 0 int64?? print
+xs 1 int64?? print
+
+var b char
+b 65 char !!
+b ?? int64 print

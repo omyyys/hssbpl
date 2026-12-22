@@ -1,0 +1,14 @@
+func find_two int64 : int64 in
+    let n
+    while n 0 > do
+        if n 2 = then
+            n return
+        end
+        n 1 - let n
+    end
+    0
+end
+
+5 find_two 10 + print
+1 find_two 10 + print
+0 find_two 10 + print

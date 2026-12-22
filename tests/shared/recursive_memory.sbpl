@@ -1,0 +1,18 @@
+func mutate ptr@int64 int64 : ptr@int64 in
+    let p n
+    var mine int64
+    mine n !!
+    while n 0 > do
+        p n 1 - mutate
+        mine ?? print
+        return
+    end
+    p 77 !!
+    p
+end
+func caller : in
+    var cell int64
+    cell 3 mutate cell = print
+    cell ?? print
+end
+caller

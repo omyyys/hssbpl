@@ -1,0 +1,9 @@
+include "prelude.sbpl"
+NULL sys_brk let base
+base 16 + sys_brk base - print
+base ptr@int64 99 !!
+base 1073741824 + sys_brk base - print
+base ptr@int64 ?? print
+base sys_brk base = print
+base 16 + sys_brk drop
+base ptr@int64 ?? print

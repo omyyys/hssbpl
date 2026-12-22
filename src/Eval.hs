@@ -6,7 +6,9 @@ import Control.Monad (foldM)
 
 ok f a b = Right (f a b)
 
+idivide :: Int64 -> Int64 -> Either String Int64
 idivide _ 0 = Left "division by zero"
+idivide a (-1) | a == minBound = Left "signed division overflow"
 idivide a b = Right (a `div` b)
 
 fdivide _ 0 = Left "division by zero"

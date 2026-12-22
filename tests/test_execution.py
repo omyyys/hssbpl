@@ -9,7 +9,7 @@ def test_execution(execution_case, run_sbpl, pytestconfig):
     source, backend = execution_case
     output = checked_output(run_sbpl, source, backend)
     golden = source.with_suffix(".txt")
-    shared = source.parent.name == "shared"
+    shared = source.parent.name in ("shared", "native")
 
     if pytestconfig.getoption("--update-golden"):
         if shared:

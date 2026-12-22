@@ -2,10 +2,15 @@ import Lexer
 import Parser
 import Codegen
 import Interpreter
+import LinuxRuntime (runGuest)
+import qualified System.Posix.Env.ByteString as Env
+import qualified Data.ByteString.Char8 as B
+import qualified Data.Text as Text
+import qualified Data.Text.Encoding as UTF8
 import Typecheck
 
 import Control.Monad (when)
-import System.Exit (die)
+import System.Exit (die, exitWith)
 
 import System.Environment (getArgs)
 import Data.List.Split (splitOn)
@@ -27,7 +32,7 @@ default_options = Options False False False False False
 
 parse_options :: [String] -> (Options, String)
 parse_options args =
-    let (flags, files) = partition (\a -> head a == '-') args
+    let (flags, files) = partition (\a -> take 1 a == "-") args
         opts = foldl apply default_options flags
         filename =
             case files of
@@ -52,7 +57,11 @@ log_msg opts msg =
 main :: IO ()
 main = do
     args <- getArgs
-    let (opts, filename) = parse_options args
+    let (options, rest) = break (== "--") args
+        (opts, filename) = parse_options options
+        guestArgs = drop 1 rest
+    when (not (opt_interpret opts) && not (null rest)) $
+        die "hssbpl: guest arguments require --interpret"
     when (opt_interpret opts && (opt_unsafe opts || opt_run opts)) $
         die "hssbpl: --interpret cannot be combined with --run (-r) or --unsafe"
 
@@ -77,9 +86,12 @@ main = do
                 Right p -> pure p
 
     if opt_interpret opts
-        then case interpretProgram checked_prog of
-            Left err -> die (show err)
-            Right result -> putStr (output result)
+        then do
+            log_msg opts $ "hssbpl: " ++ filename ++ ": running in interpreter mode"
+            vars <- Env.getEnvironment
+            let argv = map (UTF8.encodeUtf8 . Text.pack) (filename:guestArgs)
+                envp = [k <> B.pack "=" <> v | (k,v) <- vars]
+            runGuest (evaluateProgram defaultLimits argv envp checked_prog) >>= exitWith
         else compile opts filename checked_prog
 
 compile :: Options -> FilePath -> Program -> IO ()

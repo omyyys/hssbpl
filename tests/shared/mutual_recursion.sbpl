@@ -1,0 +1,12 @@
+func is_even int64 : int64 in
+    if dup 0 = then drop 1 return end
+    1 - is_odd
+end
+
+func is_odd int64 : int64 in
+    if dup 0 = then drop 0 return end
+    1 - is_even
+end
+
+6 is_even print
+6 is_odd print

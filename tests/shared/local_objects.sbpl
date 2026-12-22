@@ -1,0 +1,17 @@
+var cell int64
+declare arr int64 2
+
+func shadow_objects : in
+    var cell int64
+    declare arr int64 2
+    cell 18 !!
+    arr 1 + 44 !!
+    cell ?? print
+    arr 1 + ?? print
+end
+
+cell 22 !!
+arr 1 + 99 !!
+shadow_objects
+cell ?? print
+arr 1 + ?? print

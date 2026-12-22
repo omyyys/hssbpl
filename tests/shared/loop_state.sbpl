@@ -1,0 +1,15 @@
+func positive int64 : int64 in
+    dup print
+    0 >
+end
+
+3 let n
+0 let total
+
+while n positive do
+    total n + let total
+    n 1 - let n
+end
+
+total print
+n print

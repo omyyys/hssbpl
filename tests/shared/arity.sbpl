@@ -1,0 +1,7 @@
+77 9999  __syscall0__ print print
+77 9999 20 __syscall1__ print print
+77 9999 20 21 __syscall2__ print print
+77 9999 20 21 22 __syscall3__ print print
+77 9999 20 21 22 23 __syscall4__ print print
+77 9999 20 21 22 23 24 __syscall5__ print print
+77 9999 20 21 22 23 24 25 __syscall6__ print print

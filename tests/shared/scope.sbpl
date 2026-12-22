@@ -1,0 +1,27 @@
+func read_x : int64 in
+    x
+end
+
+func scoped : int64 in
+    if 1 then
+        5 let x
+        x print
+    end
+    x
+end
+
+func loop_scope : int64 in
+    2 let n
+    while n do
+        n let x
+        x print
+        n 1 - let n
+    end
+    n print
+    x
+end
+
+42 let x
+scoped print
+loop_scope print
+read_x print

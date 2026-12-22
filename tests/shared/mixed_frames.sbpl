@@ -1,0 +1,21 @@
+func descend ptr@char float64 int64 : float64 char in
+    let p f n
+    if n 0 = then
+        p ?? f return
+    end
+    p f 0.5 + n 1 - descend
+end
+
+var ch char
+ch 'b' !!
+ch 1.5 5 descend
+int64 print int64 print
+1.25 dup swap + 2.5 = print
+ch dup ?? over ?? = print drop
+2 let n
+while n do
+    var local int64
+    if n 2 = then local 45 !! end
+    local ?? print
+    n 1 - let n
+end

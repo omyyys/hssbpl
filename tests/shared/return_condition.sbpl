@@ -1,0 +1,19 @@
+func sign int64 : int64 in
+    if 0 < then
+        0 1 - return
+    else
+        1 return
+    end
+end
+
+func choose int64 : int64 in
+    if sign 0 > then
+        10 return
+    else
+        20
+    end
+    1 +
+end
+
+5 choose print
+0 5 - choose print

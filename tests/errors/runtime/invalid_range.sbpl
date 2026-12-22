@@ -1,0 +1,2 @@
+var x char
+x ptr@int64 10 !!

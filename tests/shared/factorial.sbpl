@@ -1,0 +1,12 @@
+func factorial int64 : int64 in
+    let n
+    if n 2 < then
+        1 return
+    end
+
+    n 1 - factorial
+    n *
+end
+
+77 5 factorial print print
+0 factorial print

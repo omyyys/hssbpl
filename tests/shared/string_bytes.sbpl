@@ -1,0 +1,6 @@
+include "stdio.sbpl"
+"A\0B" strlen print
+1 "A\0B\xff" 4 sys_write print
+"hé" puts
+"abc" 0 'Z' char$$
+"abc" puts

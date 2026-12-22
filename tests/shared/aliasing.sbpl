@@ -1,0 +1,25 @@
+include "prelude.sbpl"
+declare xs int64 3
+xs 0 513 int64$$
+xs 1 255 int64$$
+xs 2 1234 int64$$
+xs ptr@char let b
+b 1 char?? int64 print
+b 8 char?? int64 print
+b 8 7 char char$$
+xs 1 int64?? print
+xs 2 int64?? print
+b 1 + ptr@int64 258 !!
+b 1 + ptr@int64 ?? print
+xs ?? print
+1 xs + xs - print
+1 xs 2 + - xs - print
+1 b + b - print
+1 b 3 + - b - print
+xs 1 + xs > print
+xs int64 ptr@int64 xs = print
+var holder ptr@int64
+holder xs !!
+var outer ptr@ptr@int64
+outer holder !!
+outer ?? ?? 2 + ?? print

@@ -35,7 +35,7 @@ def pytest_generate_tests(metafunc):
     shared = ("native",) if metafunc.config.getoption("--update-golden") else ("native", "interpreter")
     metafunc.parametrize("execution_case", [
         *cases("shared", *shared),
-        *cases("native", "native"),
+        *cases("native", *shared),
         *cases("interpreter", "interpreter"),
     ])
 

@@ -1,0 +1,5 @@
+include "stdio.sbpl"
+
+"SBPL" puts
+"hello" strlen print
+42 puti64
