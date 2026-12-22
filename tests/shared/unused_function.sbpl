@@ -1,0 +1,2 @@
+func unused : in "text" drop end
+42 print

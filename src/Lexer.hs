@@ -11,6 +11,7 @@ import Data.Char (isDigit, isAlpha, isAlphaNum, ord, digitToInt, isHexDigit, chr
 import Numeric (showHex)
 import Data.List (isPrefixOf)
 import Control.Monad (filterM)
+import System.Environment (getExecutablePath)
 import System.FilePath (takeDirectory, (</>))
 import System.Directory (doesFileExist, canonicalizePath)
 import qualified Data.Set as Set
@@ -209,9 +210,6 @@ isIdentStart c = isAlpha c || c == '_'
 isIdentCont :: Char -> Bool
 isIdentCont c = isAlphaNum c || c `elem` "_&?!$()@.+-/*"
 
-includeSearchPaths :: [FilePath]
-includeSearchPaths = [ "/home/user/hssbpl/std" ]
-
 lexWordOrPreprocess :: String -> Lexer ()
 lexWordOrPreprocess baseDir = do
     startPos <- getCurrentPos
@@ -231,7 +229,8 @@ lexWordOrPreprocess baseDir = do
 resolveInclude :: FilePath -> FilePath -> IO (Maybe FilePath)
 resolveInclude baseDir includePath = do
     let primary = if null baseDir then includePath else baseDir </> includePath
-    let candidates = primary : [ dir </> includePath | dir <- includeSearchPaths ]
+    executable <- getExecutablePath
+    let candidates = [primary, takeDirectory executable </> "std" </> includePath]
     existing <- filterM doesFileExist candidates
     return $ case existing of
         (p:_) -> Just p

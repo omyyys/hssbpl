@@ -1,7 +1,11 @@
 import Lexer
 import Parser
 import Codegen
+import Interpreter
 import Typecheck
+
+import Control.Monad (when)
+import System.Exit (die)
 
 import System.Environment (getArgs)
 import Data.List.Split (splitOn)
@@ -11,14 +15,15 @@ import System.Process (callProcess)
 import System.Directory (removeFile)
 
 data Options = Options
-    { opt_unsafe :: Bool
+    { opt_interpret :: Bool
+    , opt_unsafe :: Bool
     , opt_run    :: Bool
     , opt_silent :: Bool
     , opt_no_asm :: Bool
     }
 
 default_options :: Options
-default_options = Options False False False False
+default_options = Options False False False False False
 
 parse_options :: [String] -> (Options, String)
 parse_options args =
@@ -31,6 +36,7 @@ parse_options args =
     in (opts, filename)
 
   where
+    apply o "--interpret" = o { opt_interpret = True }
     apply o "--unsafe" = o { opt_unsafe = True }
     apply o "-r"       = o { opt_run = True }
     apply o "--run"    = o { opt_run = True }
@@ -47,7 +53,8 @@ main :: IO ()
 main = do
     args <- getArgs
     let (opts, filename) = parse_options args
-        filename_no_ext = head $ splitOn "." filename
+    when (opt_interpret opts && (opt_unsafe opts || opt_run opts)) $
+        die "hssbpl: --interpret cannot be combined with --run (-r) or --unsafe"
 
     source <- readFile filename
     tokens <- lexer filename source
@@ -69,6 +76,15 @@ main = do
                 Left e  -> error (show e)
                 Right p -> pure p
 
+    if opt_interpret opts
+        then case interpretProgram checked_prog of
+            Left err -> die (show err)
+            Right result -> putStr (output result)
+        else compile opts filename checked_prog
+
+compile :: Options -> FilePath -> Program -> IO ()
+compile opts filename checked_prog = do
+    let filename_no_ext = head $ splitOn "." filename
     log_msg opts $ "hssbpl: " ++ filename ++ ": generating NASM"
 
     let nasm_code = generateNASMx86_64 checked_prog

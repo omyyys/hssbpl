@@ -1,0 +1,35 @@
+3 4 + print
+10 3 - print
+6 7 * print
+17 5 / print
+17 5 % print
+3 4 + 2 * print
+
+5 dup * print
+10 20 swap - print
+1 2 over + + print
+1 2 3 reach print print print
+7 8 drop print
+
+-2 -2 = print
+-2 2 != print
+-2 1 < print
+3 3 <= print
+-1 0 > print
+1 2 >= print
+
+0 ! print
+-3 ! print
+-2 4 && print
+0 1 && print
+0 -2 || print
+0 0 || print
+6 3 & print
+6 3 | print
+-3 ~ print
+3 65 << print
+8 64 >> print
+-1 -1 >> print
+-17 5 / -3 = print
+-17 5 % -2 = print
+9223372036854775807 1 + 0 < print

@@ -1,0 +1,38 @@
+func square int64 : int64 in
+    dup *
+end
+
+func fourth_power int64 : int64 in
+    square square
+end
+
+func pair_results int64 int64 : int64 int64 in
+    let a b
+    a b + a b -
+    return
+    99 print
+end
+
+func read_global : int64 in
+    x
+end
+
+func shadow int64 : int64 in
+    let x
+    x 1 + let x
+    read_global x +
+end
+
+5 square print
+3 fourth_power print
+10 5 square + print
+9 4 pair_results print print
+read_global print
+5 6 let x y
+x y + print
+y x - print
+10 let x
+x print
+3 shadow print
+7 shadow print
+x print

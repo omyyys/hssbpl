@@ -244,14 +244,14 @@ parseStatement = do
 
 parseReturnStatement :: Parser Statement
 parseReturnStatement = do
-    pos <- currentPos
+    pos <- tokenPos <$> peek
     consume TokReturn
     consumeEOL
     return (SReturn pos)
 
 parseIfStatement :: Parser Statement
 parseIfStatement = do
-    pos <- currentPos
+    pos <- tokenPos <$> peek
     consume TokIf
     condition <- parseUntilThen
     consume TokThen
@@ -285,7 +285,7 @@ parseIfStatement = do
 
 parseWhileStatement :: Parser Statement
 parseWhileStatement = do
-    pos <- currentPos
+    pos <- tokenPos <$> peek
     consume TokWhile
     condition <- parseUntilDo
     consume TokDo
@@ -304,7 +304,7 @@ parseWhileStatement = do
 
 parseLetStatement :: Parser Statement
 parseLetStatement = do
-    pos <- currentPos
+    pos <- tokenPos <$> peek
     consume TokLet
     vars <- parseVarList
     consumeEOL
@@ -321,7 +321,7 @@ parseLetStatement = do
 
 parseVarStatement :: Parser Statement
 parseVarStatement = do
-    pos <- currentPos
+    pos <- tokenPos <$> peek
     consume TokVar
     name <- expectIdent
     varType <- parseType
@@ -330,7 +330,7 @@ parseVarStatement = do
 
 parseDeclareStatement :: Parser Statement
 parseDeclareStatement = do
-    pos <- currentPos
+    pos <- tokenPos <$> peek
     consume TokDeclare
     name <- expectIdent
     elemType <- parseType

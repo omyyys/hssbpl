@@ -1,9 +1,11 @@
 *
 !/**/
 !*.*
+*K.md
+*S.md
 
 sbpl_cloc.txt
-*test.sbpl
+*main.sbpl
 test.txt
 *.asm
 
@@ -30,3 +32,7 @@ cabal.project.local
 cabal.project.local~
 .HTF/
 .ghc.environment.*
+
+.pytest_cache/
+__pycache__/
+.venv/
