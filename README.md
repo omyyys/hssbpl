@@ -16,7 +16,7 @@ Clone the repository and build the compiler from its root directory:
 ```sh
 git clone https://github.com/omyyys/hssbpl.git
 cd hssbpl
-./build.sh
+make
 ```
 
 This invokes GHC on `src/Main.hs` and produces `./hssbpl`.

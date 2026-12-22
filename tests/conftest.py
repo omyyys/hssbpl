@@ -54,7 +54,7 @@ def compiler(tmp_path_factory):
     binary = build / "hssbpl"
     (build / "std").symlink_to(ROOT / "std", target_is_directory=True)
     subprocess.run(
-        ["ghc", "--make", "src/Main.hs", "-isrc", "-outputdir", build, "-o", binary],
+        ["make", f"BUILD_DIR={build}"],
         cwd=ROOT, check=True, timeout=120,
     )
     return binary
