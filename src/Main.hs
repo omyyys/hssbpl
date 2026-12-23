@@ -13,11 +13,12 @@ import Control.Monad (when)
 import System.Exit (die, exitWith)
 
 import System.Environment (getArgs)
-import Data.List.Split (splitOn)
-import Data.List (partition)
+import Data.List (isPrefixOf)
+import Data.Maybe (fromMaybe, isJust)
 
 import System.Process (callProcess)
-import System.Directory (removeFile)
+import System.Directory (canonicalizePath, removeFile)
+import System.FilePath (dropExtension, (</>))
 
 data Options = Options
     { opt_interpret :: Bool
@@ -25,30 +26,37 @@ data Options = Options
     , opt_run    :: Bool
     , opt_silent :: Bool
     , opt_no_asm :: Bool
+    , opt_output :: Maybe FilePath
     }
 
 default_options :: Options
-default_options = Options False False False False False
+default_options = Options False False False False False Nothing
 
-parse_options :: [String] -> (Options, String)
-parse_options args =
-    let (flags, files) = partition (\a -> take 1 a == "-") args
-        opts = foldl apply default_options flags
-        filename =
-            case files of
-                [f] -> f
-                _   -> error "expected exactly one input file"
-    in (opts, filename)
-
+parse_options :: [String] -> Either String (Options, FilePath)
+parse_options = go default_options []
   where
-    apply o "--interpret" = o { opt_interpret = True }
-    apply o "--unsafe" = o { opt_unsafe = True }
-    apply o "-r"       = o { opt_run = True }
-    apply o "--run"    = o { opt_run = True }
-    apply o "-s"       = o { opt_silent = True }
-    apply o "--silent" = o { opt_silent = True }
-    apply o "--no-asm" = o { opt_no_asm = True }
-    apply _ f          = error ("unknown flag: " ++ f)
+    go o [file] [] = Right (o, file)
+    go _ _ [] = Left "expected exactly one input file"
+    go o files (arg:args) = case arg of
+        "--interpret" -> next o { opt_interpret = True }
+        "--unsafe"    -> next o { opt_unsafe = True }
+        "-r"          -> next o { opt_run = True }
+        "--run"       -> next o { opt_run = True }
+        "-s"          -> next o { opt_silent = True }
+        "--silent"    -> next o { opt_silent = True }
+        "--no-asm"    -> next o { opt_no_asm = True }
+        "-o"          -> output
+        "--output"    -> output
+        _ | "-" `isPrefixOf` arg -> Left ("unknown flag: " ++ arg)
+          | otherwise -> go o (arg:files) args
+      where
+        next opts = go opts files args
+        output
+            | isJust (opt_output o) = Left "output filename specified more than once"
+            | otherwise = case args of
+                path:rest | not (null path || "-" `isPrefixOf` path) ->
+                    go o { opt_output = Just path } files rest
+                _ -> Left (arg ++ " requires an output filename")
 
 log_msg :: Options -> String -> IO ()
 log_msg opts msg =
@@ -58,12 +66,14 @@ main :: IO ()
 main = do
     args <- getArgs
     let (options, rest) = break (== "--") args
-        (opts, filename) = parse_options options
         guestArgs = drop 1 rest
+    (opts, filename) <- either (die . ("hssbpl: " ++)) pure (parse_options options)
     when (not (opt_interpret opts) && not (null rest)) $
         die "hssbpl: guest arguments require --interpret"
     when (opt_interpret opts && (opt_unsafe opts || opt_run opts)) $
         die "hssbpl: --interpret cannot be combined with --run (-r) or --unsafe"
+    when (opt_interpret opts && isJust (opt_output opts)) $
+        die "hssbpl: --interpret cannot be combined with --output (-o)"
 
     source <- readFile filename
     tokens <- lexer filename source
@@ -96,21 +106,24 @@ main = do
 
 compile :: Options -> FilePath -> Program -> IO ()
 compile opts filename checked_prog = do
-    let filename_no_ext = head $ splitOn "." filename
     log_msg opts $ "hssbpl: " ++ filename ++ ": generating NASM"
 
     let nasm_code = generateNASMx86_64 checked_prog
-        asm_file  = filename_no_ext ++ ".asm"
-        obj_file  = filename_no_ext ++ ".o"
-        exe_file  = filename_no_ext
+        exe_file  = fromMaybe (dropExtension filename) (opt_output opts)
+        asm_file  = exe_file ++ ".asm"
+        obj_file  = exe_file ++ ".o"
 
+    source <- canonicalizePath filename
+    outputs <- mapM canonicalizePath [exe_file, asm_file, obj_file]
+    when (source `elem` outputs) $
+        die "hssbpl: output would overwrite the input file"
     writeFile asm_file nasm_code
 
-    callProcess "nasm" ["-felf64", "-g", asm_file]
+    callProcess "nasm" ["-felf64", "-g", "-o", obj_file, asm_file]
     callProcess "ld"   [obj_file, "-o", exe_file]
 
     log_msg opts $ "hssbpl: " ++ filename ++ ": compilation successful"
 
     removeFile obj_file
-    if opt_no_asm opts then removeFile asm_file else pure ()
-    if opt_run opts then callProcess ("./" ++ exe_file) [] else pure ()
+    when (opt_no_asm opts) $ removeFile asm_file
+    when (opt_run opts) $ callProcess ("." </> exe_file) []

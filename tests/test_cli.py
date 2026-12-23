@@ -1,6 +1,50 @@
 from pathlib import Path
+import subprocess
 
 import pytest
+
+
+@pytest.mark.native
+def test_output_paths(compiler, tmp_path):
+    source = tmp_path / "demo.v1.sbpl"
+    source.write_text("42 print\n")
+    build = tmp_path / "build.dir"
+    build.mkdir()
+    output = build / "my program.bin"
+
+    def run(*args):
+        result = subprocess.run([compiler, "-s", "-r", *args], cwd=tmp_path,
+                                capture_output=True, check=True, timeout=10)
+        assert result.stdout == b"42\n"
+
+    run("-o", "custom", source.name)
+    assert set(tmp_path.iterdir()) == {source, build, tmp_path / "custom", tmp_path / "custom.asm"}
+
+    run(source.name, "--output", output, "--no-asm")
+    assert list(build.iterdir()) == [output]
+
+    run(source)
+    assert source.with_suffix("").is_file()
+    assert source.with_suffix(".asm").is_file()
+
+
+@pytest.mark.native
+@pytest.mark.parametrize("args, message", [
+    (["-o"], b"requires an output filename"),
+    (["--output", "--run"], b"requires an output filename"),
+    (["-o", "one", "--output", "two"], b"more than once"),
+    (["--interpret", "-o", "demo"], b"cannot be combined"),
+    (["-o", "./demo.sbpl"], b"overwrite the input"),
+])
+def test_invalid_output(compiler, tmp_path, args, message):
+    source = tmp_path / "demo.sbpl"
+    source.write_text("2 print\n")
+    result = subprocess.run([compiler, source.name, *args], cwd=tmp_path,
+                            capture_output=True, timeout=10)
+    assert result.returncode == 1
+    assert message in result.stderr
+    assert list(tmp_path.iterdir()) == [source]
+    assert source.read_text() == "2 print\n"
 
 
 @pytest.mark.interpreter
@@ -14,7 +58,6 @@ def test_incompatible_flags(run_sbpl, flag):
 
 @pytest.mark.interpreter
 def test_interpreter_note(compiler, tmp_path):
-    import subprocess
     (tmp_path / "demo.sbpl").write_text("2 print\n")
     result = subprocess.run([compiler, "--interpret", "demo.sbpl"],
                             cwd=tmp_path, capture_output=True, check=True, timeout=10)
